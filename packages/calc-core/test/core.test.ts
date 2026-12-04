@@ -60,7 +60,7 @@ test('overdrachtsbelasting: 8% in 2026; 2027 standaard 8% met waarschuwing, met 
   assert.equal(lib.context().num('ovb.woning_niet_hoofdverblijf', '2026-06-01'), 0.08);
   const ctx = lib.context();
   assert.equal(ctx.num('ovb.woning_niet_hoofdverblijf', '2027-01-15'), 0.08);
-  assert.ok(ctx.warnings.some((w) => w.code.startsWith('parameter_doorgetrokken')));
+  assert.ok(ctx.extrapolated.has('ovb.woning_niet_hoofdverblijf'));
   assert.equal(lib.context({ includeProposals: true }).num('ovb.woning_niet_hoofdverblijf', '2027-01-15'), 0.07);
 });
 
@@ -172,4 +172,32 @@ test('G8: maximale aankoopprijs voldoet aan alle eisen, EUR 500 meer niet', () =
   const over = check(res.maxPrice! + 500);
   const fails = over.requiredEquity > 80000 || over.monthlyCashflowYear1AfterTax < 150 || over.dscr! < 1.2;
   assert.ok(fails, `prijs + 500 zou een eis moeten breken (bindend: ${res.binding})`);
+});
+
+// ---------- Huurregulering en energielabel
+test('WWS: huur boven maximum bij middenhuur blokkeert; binnen grens alleen info', () => {
+  const tooHigh = analyze({ ...G1, rent: { ...G1.rent!, monthlyRent: 1300, wwsPoints: 170 } }, lib, { skipBreakEven: true });
+  assert.ok(tooHigh.warnings.some((w) => w.code === 'huur_boven_maximum' && w.severity === 'blokkerend'));
+  const ok = analyze(G1, lib, { skipBreakEven: true });
+  assert.ok(ok.warnings.some((w) => w.code === 'wws_midden'));
+  const vrij = analyze({ ...G1, rent: { ...G1.rent!, monthlyRent: 1600, wwsPoints: 200 } }, lib, { skipBreakEven: true });
+  assert.ok(!vrij.warnings.some((w) => w.code === 'huur_boven_maximum'));
+});
+
+test('energielabel: label F zonder verduurzaming waarschuwt, met verduurzaming alleen info', () => {
+  const zonder = analyze({ ...G4, investments: [] }, lib, { skipBreakEven: true });
+  assert.ok(zonder.warnings.some((w) => w.code === 'energielabel_2029' && w.severity === 'waarschuwing'));
+  const met = analyze(G4, lib, { skipBreakEven: true });
+  assert.ok(met.warnings.some((w) => w.code === 'energielabel_2029' && w.severity === 'info'));
+});
+
+test('gevoeligheid aankoopprijs: hogere prijs verlaagt cashflow (lening schaalt mee)', () => {
+  const rows = sensitivity(G1, lib);
+  const prijs = rows.find((r) => r.variable === 'Aankoopprijs')!;
+  assert.ok(prijs.cashflowLow < prijs.cashflowHigh);
+});
+
+test('doorgetrokken parameters geven precies een samenvattende waarschuwing', () => {
+  const r = analyze(G1, lib, { skipBreakEven: true });
+  assert.equal(r.warnings.filter((w) => w.code.startsWith('parameter_doorgetrokken')).length, 1);
 });

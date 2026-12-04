@@ -3,7 +3,9 @@ import { ParameterLibrary, type LookupOptions, type ParameterContext } from './p
 import { addMonths, irrMonthly, loanSchedule, npvMonthly, bisect, type LoanMonth } from './finance.ts';
 import { box2, box3ForfaitTax, leegwaarderatio, vpb } from './taxes.ts';
 
-export const ENGINE_VERSION = '0.1.0';
+export const ENGINE_VERSION = '0.2.0';
+
+const eur = (x: number) => 'EUR ' + x.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export interface AnalyzeOptions extends LookupOptions {}
 
@@ -63,6 +65,46 @@ function checkLocalRules(ctx: ParameterContext, p: ProjectInput, warnings: Warni
       code: 'opkoopbescherming',
       severity: 'blokkerend',
       message: `Opkoopbescherming: WOZ-waarde EUR ${p.wozValue.toLocaleString('nl-NL')} is niet hoger dan EUR ${rule.applies_if.woz_max_eur.toLocaleString('nl-NL')}. Verhuur is de eerste ${rule.duur_jaren ?? 4} jaar na aankoop verboden zonder vergunning. Bron: ${rule.source_url}`,
+    });
+  }
+}
+
+/** Huurregulering op basis van WWS-punten (Wet betaalbare huur). Exacte maximale huur per punt volgt later uit de volledige WWS-tabel. */
+export function checkRentRegulation(ctx: ParameterContext, p: ProjectInput, warnings: Warning[]) {
+  if (p.strategy !== 'buy_hold' || !p.rent) return;
+  const start = addMonths(p.deliveryDate, p.rent.startMonth ?? 1);
+  const pts = p.rent.wwsPoints;
+  const rent = p.rent.monthlyRent;
+  if (pts === undefined) {
+    warnings.push({ code: 'wws_onbekend', severity: 'waarschuwing', message: 'WWS-punten ontbreken. Tot en met 186 punten geldt een wettelijke maximale huur; controleer de huur met de Huurprijscheck.' });
+    return;
+  }
+  const max143 = ctx.num('wws.zelfstandig.max_huur_143_punten', start);
+  const max186 = ctx.num('wws.zelfstandig.max_huur_186_punten', start);
+  if (pts <= 143) {
+    if (rent > max143) warnings.push({ code: 'huur_boven_maximum', severity: 'blokkerend', message: `Bij ${pts} punten (sociaal segment) is de maximale huur hooguit ${eur(max143)}; de ingevoerde huur ${eur(rent)} is te hoog.` });
+    else warnings.push({ code: 'wws_sociaal', severity: 'info', message: `Sociaal segment (${pts} punten): de exacte maximale huur volgt uit de WWS-tabel en ligt op of onder ${eur(max143)}.` });
+  } else if (pts <= 186) {
+    if (rent > max186) warnings.push({ code: 'huur_boven_maximum', severity: 'blokkerend', message: `Bij ${pts} punten (middenhuur) is de maximale huur hooguit ${eur(max186)}; de ingevoerde huur ${eur(rent)} is te hoog.` });
+    else warnings.push({ code: 'wws_midden', severity: 'info', message: `Gereguleerde middenhuur (${pts} punten): de exacte maximale huur volgt uit de WWS-tabel en ligt tussen ${eur(max143)} en ${eur(max186)}.` });
+  } else {
+    warnings.push({ code: 'wws_vrij', severity: 'info', message: `Vrije sector (${pts} punten): geen maximale aanvangshuur; jaarlijkse huurverhoging is wel gemaximeerd.` });
+  }
+}
+
+/** Verhuurde woningen met label E, F of G moeten volgens het voorgestelde Bbl-besluit per 1-1-2029 minimaal label D hebben. */
+export function checkEnergyLabel(ctx: ParameterContext, p: ProjectInput, exitDate: string, warnings: Warning[]) {
+  if (p.strategy !== 'buy_hold' || !p.energyLabel) return;
+  const label = p.energyLabel.toUpperCase();
+  if (!['E', 'F', 'G'].includes(label)) return;
+  // Aankomende verplichting: ook als het besluit nog een voorstel is, wil de gebruiker de waarschuwing zien.
+  const min = String(ctx.get('energielabel.min_huurwoning', '2029-01-01', true));
+  if (exitDate > '2029-01-01') {
+    const hasInvestment = p.investments.some((c) => /verduurza|label|isolat/i.test(c.name));
+    warnings.push({
+      code: 'energielabel_2029',
+      severity: hasInvestment ? 'info' : 'waarschuwing',
+      message: `Label ${label}: verhuurde woningen moeten per 1 januari 2029 minimaal label ${min} hebben. ${hasInvestment ? 'Er is een verduurzamingsinvestering opgenomen; controleer of die label ' + min + ' oplevert.' : 'Neem verduurzamingskosten op in de investeringen.'}`,
     });
   }
 }
@@ -263,6 +305,8 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
   }
 
   checkLocalRules(ctx, p, warnings);
+  checkRentRegulation(ctx, p, warnings);
+  checkEnergyLabel(ctx, p, exitDate, warnings);
 
   const metrics = computeMetrics(p, months, transferTax, principals, loanCosts, salePrice);
 
@@ -280,7 +324,7 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
     months,
     years,
     metrics,
-    warnings: [...ctx.warnings, ...warnings],
+    warnings: [...ctx.warnings, ...(ctx.extrapolationWarning() ? [ctx.extrapolationWarning()!] : []), ...warnings],
     usedParameters: [...ctx.used.values()],
   };
 }

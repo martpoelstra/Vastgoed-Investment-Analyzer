@@ -49,6 +49,8 @@ export interface ProjectInput {
   marketValue?: number;
   /** WOZ-waarde (meest recente beschikking). */
   wozValue: number;
+  /** Geregistreerd energielabel (A++++ t/m G). */
+  energyLabel?: string;
   /** CBS-gemeentecode, bijv. GM0014 voor Groningen. */
   municipalityCode?: string;
   /** Pand ligt in een gebied dat buiten lokale opkoopbescherming valt (bijv. voormalig Ten Boer). */
@@ -67,6 +69,8 @@ export interface ProjectInput {
     startMonth?: number;
     vacancyRate?: number;
     annualIncrease?: number;
+    /** WWS-punten (bijv. uit de Huurprijscheck); bepaalt segment en huurgrens. */
+    wwsPoints?: number;
     /** Verhuur aan gelieerde partij tegen niet-marktconforme huur (geen leegwaarderatio). */
     relatedPartyBelowMarket?: boolean;
   };

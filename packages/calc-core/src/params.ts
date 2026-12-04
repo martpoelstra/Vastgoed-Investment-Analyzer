@@ -58,6 +58,8 @@ export class ParameterContext {
   readonly options: LookupOptions;
   readonly used: Map<string, UsedParameter> = new Map();
   readonly warnings: Warning[] = [];
+  /** Parameters waarvoor een eerdere waarde is doorgetrokken naar een latere datum. */
+  readonly extrapolated: Map<string, { label: string; from: string; firstDate: string }> = new Map();
 
   constructor(lib: ParameterLibrary, options: LookupOptions) {
     this.lib = lib;
@@ -65,10 +67,10 @@ export class ParameterContext {
   }
 
   /** Waarde van een parameter op een datum (ISO). */
-  get(key: string, date: string): number | string {
+  get(key: string, date: string, allowProposals = false): number | string {
     const all = this.lib.data.parameters.filter((p) => p.key === key);
     if (all.length === 0) throw new Error(`Parameter ontbreekt in bibliotheek: ${key}`);
-    const allowed = all.filter((p) => this.options.includeProposals || FIRM.has(p.status));
+    const allowed = all.filter((p) => allowProposals || this.options.includeProposals || FIRM.has(p.status));
     const inRange = allowed.filter((p) => p.valid_from <= date && (p.valid_to === null || date <= p.valid_to));
     let chosen: ParameterRecord | undefined;
     let note: string | undefined;
@@ -80,10 +82,8 @@ export class ParameterContext {
       chosen = earlier[0] ?? allowed.sort((a, b) => (a.valid_from < b.valid_from ? -1 : 1))[0];
       if (!chosen) throw new Error(`Geen bruikbare waarde voor ${key} op ${date}`);
       note = `Geen vastgestelde waarde voor ${date}; waarde van ${chosen.valid_from} doorgetrokken.`;
-      const code = `parameter_doorgetrokken:${key}`;
-      if (!this.warnings.some((w) => w.code === code)) {
-        this.warnings.push({ code, severity: 'waarschuwing', message: `${chosen.label}: ${note}` });
-      }
+      const prev = this.extrapolated.get(key);
+      if (!prev || date < prev.firstDate) this.extrapolated.set(key, { label: chosen.label, from: chosen.valid_from, firstDate: date });
     }
     const usedKey = `${key}@${chosen.valid_from}`;
     if (!this.used.has(usedKey)) {
@@ -105,6 +105,18 @@ export class ParameterContext {
       }
     }
     return chosen.value;
+  }
+
+  /** Een samenvattende waarschuwing voor alle doorgetrokken parameters (in plaats van een per parameter). */
+  extrapolationWarning(): Warning | null {
+    if (this.extrapolated.size === 0) return null;
+    const keys = [...this.extrapolated.keys()];
+    const first = [...this.extrapolated.values()].map((v) => v.firstDate).sort()[0];
+    return {
+      code: `parameter_doorgetrokken:${keys.join(',')}`,
+      severity: 'waarschuwing',
+      message: `Voor ${keys.length} ${keys.length === 1 ? 'parameter' : 'parameters'} is nog geen waarde vastgesteld vanaf ${first}; de laatst bekende waarde is doorgetrokken (${keys.join(', ')}). Zie het rekenrapport.`,
+    };
   }
 
   num(key: string, date: string): number {

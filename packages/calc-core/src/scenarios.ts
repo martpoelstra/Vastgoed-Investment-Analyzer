@@ -23,9 +23,11 @@ export const DEFAULT_SCENARIOS: Record<'conservatief' | 'realistisch' | 'optimis
 export function applyOverrides(p: ProjectInput, o: ScenarioOverrides): ProjectInput {
   const q: ProjectInput = structuredClone(p);
   if (o.purchasePriceFactor !== undefined) {
-    // Lening op basis van LTV blijft gekoppeld aan de marktwaarde, niet aan de koopsom.
-    q.marketValue = p.marketValue ?? p.purchasePrice;
-    q.purchasePrice = p.purchasePrice * o.purchasePriceFactor;
+    // Zelfde logica als de aankoopprijs-calculator: LTV-lening schaalt mee met de koopsom, verkoopprijs blijft gelijk.
+    const v = priceVariant(p, p.purchasePrice * o.purchasePriceFactor, salePriceOf(p));
+    q.purchasePrice = v.purchasePrice;
+    q.marketValue = v.marketValue;
+    q.exit = { ...q.exit, salePrice: v.exit.salePrice, salePriceFactor: 1 };
   }
   if (q.rent) {
     if (o.rentFactor !== undefined) q.rent.monthlyRent *= o.rentFactor;

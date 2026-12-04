@@ -32,7 +32,8 @@ export const G1: ProjectInput = {
   loans: [
     { name: 'Verhuurhypotheek', type: 'verhuurhypotheek', ltv: 0.7, annualRate: 0.05, termMonths: 360, repayment: 'annuitair', costs: 2500 },
   ],
-  rent: { monthlyRent: 1150, startMonth: 1, vacancyRate: 0.02, annualIncrease: 0.03 },
+  energyLabel: 'C',
+  rent: { monthlyRent: 1150, startMonth: 1, vacancyRate: 0.02, annualIncrease: 0.03, wwsPoints: 170 },
   operatingCosts: [
     { name: 'Onderhoud (1% koopsom)', annualAmount: 2650, indexation: 0.02 },
     { name: 'Verzekering', annualAmount: 450, indexation: 0.02 },
@@ -56,6 +57,7 @@ export const G3: ProjectInput = { ...G1, name: 'G3 = G1 met levering januari 202
 export const G4: ProjectInput = {
   ...G1,
   name: 'G4 = G1 met label F en verduurzaming naar D',
+  energyLabel: 'F',
   investments: [{ name: 'Verduurzaming naar label D', amount: 18000, month: 6, taxTreatment: 'activeren' }],
   investmentValueUplift: 5000,
 };
