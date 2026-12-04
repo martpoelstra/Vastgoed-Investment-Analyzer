@@ -1,0 +1,94 @@
+{
+  "gemeente": "Groningen",
+  "cbs_code": "GM0014",
+  "description": "Lokale regels gemeente Groningen die invloed hebben op beleggen in woningen. Alleen regels met bron; interpretatie altijd laten bevestigen bij de gemeente.",
+  "rules": [
+    {
+      "key": "opkoopbescherming",
+      "summary": "Verbod om bestaande woningen met een WOZ-waarde tot en met de grens zonder vergunning te verhuren, gedurende vier jaar na inschrijving van de koop.",
+      "applies_if": {
+        "woz_max_eur": 430000,
+        "inschrijving_na": "2022-03-01",
+        "uitgezonderd_gebied": "voormalige gemeente Ten Boer"
+      },
+      "duur_jaren": 4,
+      "uitzonderingen_via_vergunning": [
+        "verhuur aan bloed- of aanverwant in de eerste of tweede graad",
+        "eigenaar woonde er minstens 12 maanden en verhuurt maximaal 12 maanden (niet toeristisch)",
+        "woning is onderdeel van winkel-, kantoor- of bedrijfspand"
+      ],
+      "boete_eerste_overtreding_eur": { "niet_bedrijfsmatig": 7500, "bedrijfsmatig": 12500 },
+      "articles": "Huisvestingsverordening 2025, art. 41-49",
+      "valid_from": "2025-05-20",
+      "status": "geldend",
+      "source_title": "Huisvestingsverordening 2025 gemeente Groningen (CVDR739354)",
+      "source_url": "https://lokaleregelgeving.overheid.nl/CVDR739354",
+      "checked_on": "2026-12-04",
+      "notes": "Gevolg voor de app: een woning onder de WOZ-grens kan niet vrij verhuurd worden; Deal Finder markeert dit als blokkerend tenzij de gebruiker een uitzondering opgeeft. Landelijk wordt de opkoopbescherming aangepast (kabinetsreactie oktober 2026): gemeenten moeten wijken onderbouwen en de grens zou het gemeentelijk gemiddelde worden. Wijziging volgen."
+    },
+    {
+      "key": "omzettingsvergunning_kamerverhuur",
+      "summary": "Vergunning nodig voor het omzetten van een zelfstandige woning naar onzelfstandige woonruimte voor ten minste drie bewoners in ten minste drie eenheden.",
+      "articles": "Huisvestingsverordening 2025, art. 27 lid 2 sub c en art. 29",
+      "beleid": "Volgens de beleidsregels (Gemeenteblad 2025 nr. 242713) is de omgevingstoets voor omzetting in beginsel negatief; vergunning alleen in bijzondere omstandigheden.",
+      "boete_eerste_overtreding_eur": { "niet_bedrijfsmatig": 5000, "bedrijfsmatig": 10000 },
+      "valid_from": "2025-05-20",
+      "status": "geldend",
+      "source_title": "Huisvestingsverordening 2025 en beleidsregels omzetting gemeente Groningen",
+      "source_url": "https://lokaleregelgeving.overheid.nl/CVDR739354",
+      "extra_sources": ["https://zoek.officielebekendmakingen.nl/gmb-2025-242713.pdf"],
+      "checked_on": "2026-12-04",
+      "notes": "Gevolg voor de app: kamerverhuur-potentie in Groningen standaard als 'zeer onzeker' tonen. Hospitaverhuur heeft een eigen beleidsregel (2025)."
+    },
+    {
+      "key": "woningvorming",
+      "summary": "Vergunning nodig voor het verbouwen van een woning tot twee of meer zelfstandige woningen.",
+      "articles": "Huisvestingsverordening 2025, art. 27 lid 2 sub d",
+      "valid_from": "2025-05-20",
+      "status": "geldend",
+      "source_title": "Huisvestingsverordening 2025 gemeente Groningen (CVDR739354)",
+      "source_url": "https://lokaleregelgeving.overheid.nl/CVDR739354",
+      "checked_on": "2026-12-04",
+      "notes": "Daarnaast mogelijk omgevingsvergunning voor bouwactiviteit en toets aan het omgevingsplan."
+    },
+    {
+      "key": "splitsingsvergunning",
+      "summary": "Vergunning nodig voor splitsing in appartementsrechten van gebouwen ouder dan 15 jaar; aanvraag met tekening en beedigd taxatierapport; beslistermijn 8 weken (+6).",
+      "articles": "Huisvestingsverordening 2025, art. 33-37",
+      "boete_eerste_overtreding_eur": { "niet_bedrijfsmatig": 7500, "bedrijfsmatig": 12500 },
+      "valid_from": "2025-05-20",
+      "status": "geldend",
+      "source_title": "Huisvestingsverordening 2025 gemeente Groningen (CVDR739354)",
+      "source_url": "https://lokaleregelgeving.overheid.nl/CVDR739354",
+      "checked_on": "2026-12-04",
+      "notes": null
+    },
+    {
+      "key": "onttrekking_samenvoeging",
+      "summary": "Vergunning nodig voor onttrekken of samenvoegen van woonruimte.",
+      "articles": "Huisvestingsverordening 2025, art. 27 lid 2 sub a en b",
+      "valid_from": "2025-05-20",
+      "status": "geldend",
+      "source_title": "Huisvestingsverordening 2025 gemeente Groningen (CVDR739354)",
+      "source_url": "https://lokaleregelgeving.overheid.nl/CVDR739354",
+      "checked_on": "2026-12-04",
+      "notes": null
+    },
+    {
+      "key": "huisvestingsvergunning_middenhuur",
+      "summary": "Huisvestingsvergunning voor nieuw opgeleverde middenhuur met afspraken in anterieure overeenkomst of omgevingsplan; inkomensgrens geldt.",
+      "articles": "Huisvestingsverordening 2025, art. 3 lid 1 sub c en art. 20",
+      "valid_from": "2025-05-20",
+      "status": "geldend",
+      "source_title": "Huisvestingsverordening 2025 gemeente Groningen (CVDR739354)",
+      "source_url": "https://lokaleregelgeving.overheid.nl/CVDR739354",
+      "checked_on": "2026-12-04",
+      "notes": "Raakt vooral nieuwbouw; voor bestaande aankopen meestal niet van toepassing."
+    }
+  ],
+  "open_items": [
+    "Verhuurvergunning of registratieplicht onder de Wet goed verhuurderschap in Groningen: nog niet gecontroleerd.",
+    "Omgevingsplan per locatie: via het Omgevingsloket (DSO) per adres te bevragen.",
+    "Verduurzamingssubsidies en leningen voor particuliere verhuurders in Groningen."
+  ]
+}

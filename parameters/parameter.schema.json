@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Parameterbibliotheek",
+  "type": "object",
+  "required": ["library", "parameters"],
+  "properties": {
+    "library": { "type": "string" },
+    "description": { "type": "string" },
+    "status_values": { "type": "object" },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "label", "value", "unit", "valid_from", "valid_to", "status", "source_title", "source_url", "checked_on", "checked_by", "notes"],
+        "properties": {
+          "key": { "type": "string", "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$" },
+          "label": { "type": "string" },
+          "value": { "type": ["number", "string"] },
+          "unit": { "type": "string" },
+          "valid_from": { "type": "string", "format": "date" },
+          "valid_to": { "type": ["string", "null"], "format": "date" },
+          "status": { "enum": ["geldend", "aangekondigd", "aangenomen", "wetsvoorstel", "voornemen"] },
+          "source_title": { "type": "string" },
+          "source_url": { "type": "string", "format": "uri" },
+          "checked_on": { "type": "string", "format": "date" },
+          "checked_by": { "type": "string" },
+          "notes": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}
