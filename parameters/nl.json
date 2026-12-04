@@ -151,6 +151,34 @@
       "notes": "Voorlopig percentage. Schuldendrempel per persoon nog toevoegen."
     },
     {
+      "key": "box3.leegwaarderatio",
+      "label": "Box 3 leegwaarderatio verhuurde woning met huurbescherming (jaarhuur als % van WOZ, 'meer dan' ondergrens -> percentage van WOZ)",
+      "value": "[[0,0.73],[0.01,0.79],[0.02,0.84],[0.03,0.90],[0.04,0.95],[0.05,1.00]]",
+      "unit": "tabel",
+      "valid_from": "2023-01-01",
+      "valid_to": null,
+      "status": "geldend",
+      "source_title": "Belastingdienst - Hoe bereken ik de waarde van een verhuurde of verpachte woning?",
+      "source_url": "https://www.belastingdienst.nl/wps/wcm/connect/nl/erfbelasting/content/berekening-waarde-verhuurde-of-verpachte-woning",
+      "checked_on": "2026-12-04",
+      "checked_by": "Claude (deskresearch)",
+      "notes": "Bovengrens per rij is inclusief ('meer dan X, niet meer dan Y'). Vanaf 2026 geldt de leegwaarderatio niet bij verhuur aan gelieerde partijen tegen een niet-marktconforme huur: dan volledige WOZ. Actualisatie van de tabel is in onderzoek."
+    },
+    {
+      "key": "box3.schuldendrempel_per_persoon",
+      "label": "Box 3 schuldendrempel per belastingplichtige",
+      "value": 3800,
+      "unit": "EUR",
+      "valid_from": "2026-01-01",
+      "valid_to": "2026-12-31",
+      "status": "geldend",
+      "source_title": "Rabobank - Belasting en box 3",
+      "source_url": "https://www.rabobank.nl/particulieren/sparen/service/belasting-box-drie/",
+      "checked_on": "2026-12-04",
+      "checked_by": "Claude (deskresearch)",
+      "notes": "Secundaire bron; controleren op belastingdienst.nl."
+    },
+    {
       "key": "box3.tarief",
       "label": "Box 3 tarief",
       "value": 0.36,

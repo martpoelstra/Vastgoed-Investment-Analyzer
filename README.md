@@ -4,7 +4,11 @@ Webapplicatie om Nederlandse vastgoedbeleggingen door te rekenen (Buy & Hold, Bu
 
 Het product- en ontwikkelplan staat in een Claude Doc: https://claude.ai/artifact/9dtFGebsvUGBitK2jUUpqD
 
-## Status: fase 1 (onderzoek en ontwerp)
+## Status
+
+Fase 1 (onderzoek en ontwerp) is afgerond. Fase 2 is gestart met de rekenkern in `packages/calc-core`: zonder externe afhankelijkheden, 19 tests (`node --test test/*.test.ts` vanuit die map, Node 22.18 of nieuwer) en een onafhankelijke Excel-controle in `verification/`.
+
+### Fase 1
 
 | Onderdeel | Bestand |
 | --- | --- |
