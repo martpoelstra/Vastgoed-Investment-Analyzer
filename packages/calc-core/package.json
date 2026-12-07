@@ -1,0 +1,13 @@
+{
+  "name": "@via/calc-core",
+  "version": "0.1.0",
+  "description": "Rekenkern Vastgoed Investment Analyzer: pure, testbare financiele en fiscale berekeningen zonder externe afhankelijkheden.",
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}

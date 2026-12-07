@@ -1,0 +1,184 @@
+// Invoer- en uitvoertypen van de rekenkern.
+// Bedragen in euro's; percentages als fractie (0.05 = 5%); maanden geteld vanaf levering (maand 0).
+
+export type Strategy = 'buy_hold' | 'buy_renovate_sell';
+export type Structure = 'prive' | 'bv';
+export type PropertyKind = 'woning' | 'niet_woning';
+export type TaxTreatment = 'direct_aftrekbaar' | 'activeren' | 'afschrijven' | 'niet_aftrekbaar';
+export type Repayment = 'annuitair' | 'lineair' | 'aflossingsvrij';
+export type DataQuality = 'geverifieerd' | 'afgeleid' | 'geschat' | 'ontbrekend';
+
+export interface CostItem {
+  name: string;
+  amount: number;
+  /** Maand waarin de kosten vallen; 0 = levering. */
+  month?: number;
+  taxTreatment: TaxTreatment;
+  quality?: DataQuality;
+}
+
+export interface LoanInput {
+  name: string;
+  type: 'verhuurhypotheek' | 'overwaarde_eigen_woning' | 'onderhands' | 'bv_lening' | 'zakelijk' | 'overig';
+  /** Vast bedrag, of ltv x marktwaarde bij aankoop. Precies een van beide. */
+  principal?: number;
+  ltv?: number;
+  annualRate: number;
+  termMonths: number;
+  repayment: Repayment;
+  /** Afsluitkosten (akte, advies, taxatie voor de bank). */
+  costs?: number;
+}
+
+export interface OperatingCost {
+  name: string;
+  annualAmount: number;
+  /** Jaarlijkse indexatie, standaard 0. */
+  indexation?: number;
+}
+
+export interface ProjectInput {
+  name: string;
+  strategy: Strategy;
+  structure: Structure;
+  propertyKind: PropertyKind;
+  /** ISO-datum van notariele levering. */
+  deliveryDate: string;
+  purchasePrice: number;
+  /** Marktwaarde (taxatie) bij aankoop. Standaard gelijk aan koopsom. */
+  marketValue?: number;
+  /** WOZ-waarde (meest recente beschikking). */
+  wozValue: number;
+  /** Geregistreerd energielabel (A++++ t/m G). */
+  energyLabel?: string;
+  /** CBS-gemeentecode, bijv. GM0014 voor Groningen. */
+  municipalityCode?: string;
+  /** Pand ligt in een gebied dat buiten lokale opkoopbescherming valt (bijv. voormalig Ten Boer). */
+  outsideBuyToLetArea?: boolean;
+  /** Er is een vergunning of uitzondering voor verhuur onder opkoopbescherming. */
+  buyToLetPermit?: boolean;
+  /** Kosten bij aankoop naast koopsom en overdrachtsbelasting (die rekent de kern zelf). */
+  acquisitionCosts: CostItem[];
+  /** Verbouwing, verduurzaming, vergunningen. */
+  investments: CostItem[];
+  /** Waardestijging door investeringen (bij verkoop), standaard 0. */
+  investmentValueUplift?: number;
+  loans: LoanInput[];
+  rent?: {
+    monthlyRent: number;
+    startMonth?: number;
+    vacancyRate?: number;
+    annualIncrease?: number;
+    /** WWS-punten (bijv. uit de Huurprijscheck); bepaalt segment en huurgrens. */
+    wwsPoints?: number;
+    /** Verhuur aan gelieerde partij tegen niet-marktconforme huur (geen leegwaarderatio). */
+    relatedPartyBelowMarket?: boolean;
+  };
+  operatingCosts: OperatingCost[];
+  exit: {
+    holdingMonths: number;
+    /** Vaste verkoopprijs; anders marktwaarde x groei + uplift. */
+    salePrice?: number;
+    annualValueGrowth?: number;
+    /** Factor op de verkoopprijs (scenario's), standaard 1. */
+    salePriceFactor?: number;
+    saleCostsPct?: number;
+    saleCostsFixed?: number;
+  };
+  tax: {
+    hasFiscalPartner?: boolean;
+    /** Aandeel van de gebruiker in gezamenlijk box 3-vermogen bij fiscaal partner (0-1). */
+    box3Share?: number;
+    /** Overig box 3-vermogen (spaargeld) van de gebruiker, bepaalt welk deel van het heffingsvrij vermogen al gebruikt is. */
+    box3OtherSavings?: number;
+    /** Jaarlijkse kosten BV (administratie, jaarrekening). */
+    bvAnnualCosts?: number;
+    /** Bij BV: winst bij verkoop uitkeren als dividend (box 2). */
+    distributeAtExit?: boolean;
+  };
+  /** Disconteringsvoet voor NPV, jaarbasis. */
+  discountRate?: number;
+  /** Liquiditeitsbuffer bovenop benodigd eigen vermogen. */
+  equityBuffer?: number;
+}
+
+export interface Warning {
+  code: string;
+  severity: 'info' | 'waarschuwing' | 'blokkerend';
+  message: string;
+}
+
+export interface UsedParameter {
+  key: string;
+  value: unknown;
+  status: string;
+  validFrom: string;
+  sourceUrl: string;
+  checkedOn: string;
+  forDate: string;
+  note?: string;
+}
+
+export interface MonthRow {
+  month: number;
+  date: string;
+  rent: number;
+  vacancy: number;
+  operatingCosts: number;
+  interest: number;
+  principalRepaid: number;
+  loanBalance: number;
+  investments: number;
+  acquisition: number;
+  loanDrawdown: number;
+  tax: number;
+  sale: number;
+  /** Kasstroom voor de investeerder (eigen vermogen). */
+  equityCashflow: number;
+}
+
+export interface YearRow {
+  year: number;
+  rent: number;
+  operatingCosts: number;
+  interest: number;
+  principalRepaid: number;
+  tax: number;
+  equityCashflow: number;
+  taxDetail: Record<string, number>;
+}
+
+export interface Metrics {
+  totalInvestment: number;
+  transferTax: number;
+  requiredEquity: number;
+  requiredEquityInclBuffer: number;
+  grossAnnualRent: number;
+  noiYear1: number;
+  debtServiceYear1: number;
+  bar: number | null;
+  nar: number | null;
+  dscr: number | null;
+  ltv: number | null;
+  monthlyCashflowYear1BeforeTax: number;
+  monthlyCashflowYear1AfterTax: number;
+  cashOnCashYear1: number | null;
+  totalProfitAfterTax: number;
+  roi: number | null;
+  irr: number | null;
+  npv: number | null;
+  breakEvenMonthlyRent: number | null;
+  breakEvenSalePrice: number | null;
+  salePrice: number;
+  totalTax: number;
+}
+
+export interface AnalysisResult {
+  engineVersion: string;
+  input: ProjectInput;
+  months: MonthRow[];
+  years: YearRow[];
+  metrics: Metrics;
+  warnings: Warning[];
+  usedParameters: UsedParameter[];
+}
