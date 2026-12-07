@@ -35,7 +35,7 @@ Lokaal: `cd apps/web && npm install && npm run dev`.
 
 ### Publiceren op Vercel
 
-1. In Vercel: Add New Project, kies deze repository. Root Directory: de hoofdmap (laat leeg). `vercel.json` regelt installatie, build en uitvoermap.
+1. In Vercel: Add New Project, kies deze repository. Zet Root Directory op `apps/web` en laat 'Include files outside of the Root Directory' aan (de app gebruikt `packages/` en `parameters/`). `apps/web/vercel.json` regelt installatie, build en uitvoermap.
 2. Environment Variables: `VITE_SUPABASE_URL` en `VITE_SUPABASE_ANON_KEY` (Supabase: Project Settings, API, de `anon`/public-sleutel).
 3. In Supabase, Authentication, URL Configuration: zet de Vercel-URL als Site URL, zodat de inloglink terugkomt in de app.
 
