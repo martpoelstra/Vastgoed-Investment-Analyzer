@@ -1,6 +1,6 @@
 import type { AnalysisResult, ProjectInput } from './types.ts';
 import type { ParameterLibrary } from './params.ts';
-import { analyze, salePriceOf, type AnalyzeOptions } from './analyze.ts';
+import { analyze, normalizeInput, salePriceOf, type AnalyzeOptions } from './analyze.ts';
 import { bisect } from './finance.ts';
 
 /** Afwijkingen op een basisproject. Een scenario is nooit een kopie, alleen een set afwijkingen. */
@@ -20,7 +20,8 @@ export const DEFAULT_SCENARIOS: Record<'conservatief' | 'realistisch' | 'optimis
   optimistisch: { rentFactor: 1.03, vacancyRate: 0.01, rateDelta: -0.005, investmentFactor: 0.95, salePriceFactor: 1.05 },
 };
 
-export function applyOverrides(p: ProjectInput, o: ScenarioOverrides): ProjectInput {
+export function applyOverrides(input: ProjectInput, o: ScenarioOverrides): ProjectInput {
+  const p = normalizeInput(input);
   const q: ProjectInput = structuredClone(p);
   if (o.purchasePriceFactor !== undefined) {
     // Zelfde logica als de aankoopprijs-calculator: LTV-lening schaalt mee met de koopsom, verkoopprijs blijft gelijk.
@@ -77,6 +78,8 @@ export interface PriceConstraints {
   maxEquity?: number;
   minMonthlyCashflow?: number;
   minDscr?: number;
+  /** Winst voor belasting gedeeld door de totale investering. */
+  minProfitOnCost?: number;
 }
 
 export interface MaxPriceResult {
@@ -90,7 +93,8 @@ export interface MaxPriceResult {
  * (de bank leent naar verhouding van wat je betaalt); een vast leningbedrag blijft vast.
  * De verkoopprijs wordt vastgezet op de waarde uit het basisproject, zodat een lagere koopsom de exit niet verlaagt.
  */
-export function maxPurchasePrice(p: ProjectInput, lib: ParameterLibrary, c: PriceConstraints, options: AnalyzeOptions = {}): MaxPriceResult {
+export function maxPurchasePrice(input: ProjectInput, lib: ParameterLibrary, c: PriceConstraints, options: AnalyzeOptions = {}): MaxPriceResult {
+  const p = normalizeInput(input);
   const opts = { ...options, skipBreakEven: true };
   const mv = p.marketValue ?? p.purchasePrice;
   const frozenSale = salePriceOf(p);
@@ -101,6 +105,7 @@ export function maxPurchasePrice(p: ProjectInput, lib: ParameterLibrary, c: Pric
   if (c.maxEquity !== undefined) checks.eigen_vermogen = (x) => c.maxEquity! - at(x).requiredEquity;
   if (c.minMonthlyCashflow !== undefined) checks.maandcashflow = (x) => at(x).monthlyCashflowYear1AfterTax - c.minMonthlyCashflow!;
   if (c.minDscr !== undefined) checks.dscr = (x) => (at(x).dscr ?? 0) - c.minDscr!;
+  if (c.minProfitOnCost !== undefined) checks.winst_op_kosten = (x) => profitOnCost(at(x)) - c.minProfitOnCost!;
   const perConstraint: Record<string, number | null> = {};
   for (const [name, g] of Object.entries(checks)) {
     if (g(1) < 0) perConstraint[name] = null; // ook bij EUR 1 niet haalbaar
@@ -118,11 +123,17 @@ export function maxPurchasePrice(p: ProjectInput, lib: ParameterLibrary, c: Pric
 }
 
 /** Variant van een project bij een andere koopsom: LTV-leningen op de koopsom, verkoopprijs vast. */
-export function priceVariant(p: ProjectInput, price: number, frozenSalePrice: number): ProjectInput {
+export function priceVariant(input: ProjectInput, price: number, frozenSalePrice: number): ProjectInput {
+  const p = normalizeInput(input);
   return {
     ...p,
     purchasePrice: price,
     marketValue: price,
     exit: { ...p.exit, salePrice: frozenSalePrice, salePriceFactor: 1 },
   };
+}
+
+/** Winst voor belasting gedeeld door de totale investering (ontwikkelaarsmaatstaf 'profit on cost'). */
+export function profitOnCost(m: { totalProfitAfterTax: number; totalTax: number; totalInvestment: number }): number {
+  return m.totalInvestment > 0 ? (m.totalProfitAfterTax + m.totalTax) / m.totalInvestment : 0;
 }

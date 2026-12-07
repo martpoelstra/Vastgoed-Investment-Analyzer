@@ -49,6 +49,18 @@ export interface ProjectInput {
   marketValue?: number;
   /** WOZ-waarde (meest recente beschikking). */
   wozValue: number;
+  /** Gebruiksoppervlakte wonen in m² (BAG). Nodig voor alle bedragen per m². */
+  livingAreaM2?: number;
+  /** Bouwjaar (voor de onderzoekslijst: asbest, fundering). */
+  buildYear?: number;
+  /** Koopsom per m²; met livingAreaM2 vervangt dit purchasePrice. */
+  purchasePricePerM2?: number;
+  /** Verbouwing per m²; wordt een investeringspost in maand 1. */
+  investmentPerM2?: number;
+  /** Reservering onvoorzien als fractie van de verbouwing (0,10 = 10%). */
+  investmentContingencyPct?: number;
+  /** Referenties uit de buurt (optioneel), per m². */
+  market?: { salePricePerM2?: number; rentPerM2PerMonth?: number };
   /** Geregistreerd energielabel (A++++ t/m G). */
   energyLabel?: string;
   /** CBS-gemeentecode, bijv. GM0014 voor Groningen. */
@@ -69,6 +81,8 @@ export interface ProjectInput {
     startMonth?: number;
     vacancyRate?: number;
     annualIncrease?: number;
+    /** Huur per m² per maand; met livingAreaM2 vervangt dit monthlyRent. */
+    rentPerM2PerMonth?: number;
     /** WWS-punten (bijv. uit de Huurprijscheck); bepaalt segment en huurgrens. */
     wwsPoints?: number;
     /** Verhuur aan gelieerde partij tegen niet-marktconforme huur (geen leegwaarderatio). */
@@ -80,6 +94,8 @@ export interface ProjectInput {
     /** Vaste verkoopprijs; anders marktwaarde x groei + uplift. */
     salePrice?: number;
     annualValueGrowth?: number;
+    /** Verkoopprijs per m²; met livingAreaM2 vervangt dit salePrice. */
+    salePricePerM2?: number;
     /** Factor op de verkoopprijs (scenario's), standaard 1. */
     salePriceFactor?: number;
     saleCostsPct?: number;
@@ -171,6 +187,15 @@ export interface Metrics {
   breakEvenSalePrice: number | null;
   salePrice: number;
   totalTax: number;
+  /** Bedragen per m² woonoppervlakte; null zonder oppervlakte. */
+  perM2: {
+    purchase: number;
+    totalInvestment: number;
+    investments: number;
+    sale: number;
+    breakEvenSale: number | null;
+    rentPerMonth: number | null;
+  } | null;
 }
 
 export interface AnalysisResult {

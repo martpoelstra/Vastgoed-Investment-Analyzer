@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { ProjectInput } from './lib/core.ts';
+import { assess, library, type ProjectInput } from './lib/core.ts';
+import { QuickForm } from './components/QuickForm.tsx';
+import { Advice } from './components/Advice.tsx';
 import { LocalStore, SupabaseStore, defaultProfile, type Profile, type SavedProject, type Store } from './lib/store.ts';
 import { getSupabase, supabaseConfigured } from './lib/supabase.ts';
 import { newProject } from './lib/templates.ts';
@@ -126,7 +128,7 @@ export function App() {
         ) : null}
         {route.page === 'dashboard' ? <Dashboard projects={projects} profile={profile} includeProposals={includeProposals} open={(id) => go(`project/${id}`)} create={create} /> : null}
         {route.page === 'project' ? (
-          <ProjectPage key={route.id} project={projects.find((p) => p.id === route.id)} store={store} includeProposals={includeProposals} onSaved={reload} />
+          <ProjectPage key={route.id} project={projects.find((p) => p.id === route.id)} store={store} includeProposals={includeProposals} profile={profile} onSaved={reload} />
         ) : null}
         {route.page === 'vergelijken' ? <Compare projects={projects} includeProposals={includeProposals} /> : null}
         {route.page === 'profiel' ? (
@@ -150,7 +152,7 @@ export function App() {
   );
 }
 
-function ProjectPage({ project, store, includeProposals, onSaved }: { project: SavedProject | undefined; store: Store; includeProposals: boolean; onSaved: () => void }) {
+function ProjectPage({ project, store, includeProposals, profile, onSaved }: { project: SavedProject | undefined; store: Store; includeProposals: boolean; profile: Profile; onSaved: () => void }) {
   const [input, setInput] = useState<ProjectInput | null>(project?.input ?? null);
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -164,6 +166,14 @@ function ProjectPage({ project, store, includeProposals, onSaved }: { project: S
     return () => clearTimeout(t);
   }, [input]);
   const title = useMemo(() => input?.name ?? 'Project', [input]);
+  const assessment = useMemo(() => {
+    if (!calcInput) return null;
+    try {
+      return { ok: assess(calcInput, library, { equityAvailable: profile.equityAvailable, minMonthlyCashflow: profile.minMonthlyCashflow, targetIrr: profile.targetIrr }, undefined, { includeProposals }) } as const;
+    } catch (e) {
+      return { error: (e as Error).message } as const;
+    }
+  }, [calcInput, profile, includeProposals]);
 
   if (!project || !input) return <div className="page"><p className="muted">Project niet gevonden. <a href="#/">Terug naar dashboard</a></p></div>;
 
@@ -210,15 +220,33 @@ function ProjectPage({ project, store, includeProposals, onSaved }: { project: S
       </div>
       <div className="split">
         <div className="no-print">
-          <ProjectEditor
+          <QuickForm
             value={input}
             onChange={(p) => {
               setInput(p);
               setDirty(true);
             }}
           />
+          <details className="more">
+            <summary>Alle details aanpassen (kosten, leningen, fiscaal)</summary>
+            <ProjectEditor
+              value={input}
+              onChange={(p) => {
+                setInput(p);
+                setDirty(true);
+              }}
+            />
+          </details>
         </div>
-        <div className="sticky">{calcInput ? <Results input={calcInput} includeProposals={includeProposals} /> : null}</div>
+        <div className="sticky">
+          {assessment && 'ok' in assessment ? <Advice a={assessment.ok} /> : assessment ? <div className="warn warn-blokkerend">Berekening niet mogelijk: {assessment.error}</div> : null}
+          {calcInput ? (
+            <details className="more">
+              <summary>Alle cijfers: kasstromen, scenario's, gevoeligheid, rekenrapport</summary>
+              <Results input={calcInput} includeProposals={includeProposals} />
+            </details>
+          ) : null}
+        </div>
       </div>
     </div>
   );

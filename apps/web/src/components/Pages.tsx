@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { analyze, library, parameterRecords, localRuleSets, type AnalysisResult } from '../lib/core.ts';
+import { analyze, assess, library, parameterRecords, localRuleSets, type AnalysisResult, type Assessment } from '../lib/core.ts';
 import type { Profile, SavedProject } from '../lib/store.ts';
 import { euro, pct, ratio } from '../lib/format.ts';
 import { CheckField, NumField, Section, SelectField, TextField } from './Fields.tsx';
@@ -7,6 +7,7 @@ import { CheckField, NumField, Section, SelectField, TextField } from './Fields.
 interface Row {
   p: SavedProject;
   r: AnalysisResult | null;
+  a: Assessment | null;
   error?: string;
   fits: boolean;
   reasons: string[];
@@ -15,7 +16,8 @@ interface Row {
 function evaluate(projects: SavedProject[], profile: Profile, includeProposals: boolean): Row[] {
   return projects.map((p) => {
     try {
-      const r = analyze(p.input, library, { includeProposals, skipBreakEven: true });
+      const a = assess(p.input, library, { equityAvailable: profile.equityAvailable, minMonthlyCashflow: profile.minMonthlyCashflow, targetIrr: profile.targetIrr }, undefined, { includeProposals });
+      const r = a.result;
       const m = r.metrics;
       const reasons: string[] = [];
       if (m.requiredEquityInclBuffer > profile.equityAvailable) reasons.push(`eigen vermogen ${euro(m.requiredEquityInclBuffer)} boven ${euro(profile.equityAvailable)}`);
@@ -24,16 +26,17 @@ function evaluate(projects: SavedProject[], profile: Profile, includeProposals: 
       if (profile.targetIrr !== null && (m.irr ?? -1) < profile.targetIrr) reasons.push(`IRR ${pct(m.irr)} onder doel ${pct(profile.targetIrr)}`);
       const block = r.warnings.find((w) => w.severity === 'blokkerend');
       if (block) reasons.unshift(block.code === 'opkoopbescherming' ? 'opkoopbescherming' : block.code === 'huur_boven_maximum' ? 'huur boven WWS-maximum' : 'blokkerende regel');
-      return { p, r, fits: reasons.length === 0, reasons };
+      return { p, r, a, fits: a.verdict.level === 'interessant', reasons };
     } catch (e) {
-      return { p, r: null, error: (e as Error).message, fits: false, reasons: ['berekening mislukt'] };
+      return { p, r: null, a: null, error: (e as Error).message, fits: false, reasons: ['berekening mislukt'] };
     }
   });
 }
 
 export function Dashboard({ projects, profile, includeProposals, open, create }: { projects: SavedProject[]; profile: Profile; includeProposals: boolean; open: (id: string) => void; create: (kind: 'buy_hold' | 'buy_renovate_sell') => void }) {
   const rows = useMemo(() => evaluate(projects, profile, includeProposals), [projects, profile, includeProposals]);
-  rows.sort((a, b) => Number(b.fits) - Number(a.fits) || (b.r?.metrics.irr ?? -9) - (a.r?.metrics.irr ?? -9));
+  const rank = { interessant: 0, voorwaardelijk: 1, niet_doen: 2 } as const;
+  rows.sort((x, y) => (x.a ? rank[x.a.verdict.level] : 3) - (y.a ? rank[y.a.verdict.level] : 3) || (y.r?.metrics.irr ?? -9) - (x.r?.metrics.irr ?? -9));
   const fitting = rows.filter((r) => r.fits).length;
   return (
     <div className="page">
@@ -43,7 +46,7 @@ export function Dashboard({ projects, profile, includeProposals, open, create }:
           <p className="muted">
             {projects.length === 0
               ? 'Nog geen projecten. Begin met een nieuw project.'
-              : `${fitting} van ${projects.length} projecten passen bij je profiel (eigen vermogen ${euro(profile.equityAvailable)}, doel-IRR ${pct(profile.targetIrr)}).`}
+              : `${fitting} van ${projects.length} projecten zijn interessant om verder te onderzoeken, getoetst aan je profiel (eigen vermogen ${euro(profile.equityAvailable)}, doel-IRR ${pct(profile.targetIrr)}).`}
           </p>
         </div>
         <div className="row-actions">
@@ -58,27 +61,28 @@ export function Dashboard({ projects, profile, includeProposals, open, create }:
           <thead>
             <tr>
               <th>Project</th>
-              <th>Strategie</th>
+              <th>Oordeel</th>
+              <th>Vraagprijs</th>
+              <th>Maximaal bod</th>
               <th>Eigen vermogen</th>
               <th>Cashflow p/m</th>
               <th>IRR</th>
-              <th>DSCR</th>
-              <th>Past bij profiel</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ p, r, fits, reasons, error }) => (
+            {rows.map(({ p, r, a, error }) => (
               <tr key={p.id} onClick={() => open(p.id)}>
                 <td>
                   <strong>{p.input.name}</strong>
+                  <div className="small muted">{p.input.strategy === 'buy_hold' ? 'Verhuren' : 'Verbouwen en verkopen'} · {p.input.structure === 'bv' ? 'BV' : 'Prive'}{r?.metrics.perM2 ? ` · ${Math.round(r.input.livingAreaM2!)} m²` : ''}</div>
                   {error ? <div className="small danger">{error}</div> : null}
                 </td>
-                <td>{p.input.strategy === 'buy_hold' ? 'Verhuren' : 'Verbouwen en verkopen'} · {p.input.structure === 'bv' ? 'BV' : 'Prive'}</td>
+                <td>{a ? <span className={`badge verdict-badge-${a.verdict.level}`}>{a.verdict.title}</span> : '–'}</td>
+                <td>{euro(r?.input.purchasePrice)}{r?.metrics.perM2 ? <div className="small muted">{euro(r.metrics.perM2.purchase)}/m²</div> : null}</td>
+                <td>{euro(a?.bid.maxPrice)}{a?.bid.perM2 ? <div className="small muted">{euro(a.bid.perM2)}/m²</div> : null}</td>
                 <td>{euro(r?.metrics.requiredEquity)}</td>
                 <td>{p.input.strategy === 'buy_hold' ? euro(r?.metrics.monthlyCashflowYear1AfterTax) : '–'}</td>
                 <td>{pct(r?.metrics.irr)}</td>
-                <td>{ratio(r?.metrics.dscr)}</td>
-                <td>{fits ? <span className="badge good">Ja</span> : <span className="badge bad" title={reasons.join('; ')}>Nee: {reasons[0]}</span>}</td>
               </tr>
             ))}
           </tbody>
