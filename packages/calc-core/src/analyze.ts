@@ -121,6 +121,24 @@ export function checkRentRegulation(ctx: ParameterContext, p: ProjectInput, warn
   }
 }
 
+/** Signalen uit de BAG: gebruiksdoel, status van object en pand, meerdere adressen in het pand. */
+export function checkBagAddress(p: ProjectInput, warnings: Warning[]) {
+  const a = p.address;
+  if (!a) return;
+  if (a.usage && !/woonfunctie/i.test(a.usage)) {
+    warnings.push({ code: 'bag_gebruiksdoel', severity: 'waarschuwing', message: `Gebruiksdoel volgens de BAG is "${a.usage}", geen woonfunctie. Wonen of verhuren als woning vraagt mogelijk een omgevingsvergunning voor ander gebruik.` });
+  }
+  if (a.status && !/in gebruik/i.test(a.status)) {
+    warnings.push({ code: 'bag_status', severity: 'waarschuwing', message: `Status volgens de BAG: "${a.status}". Controleer of het object bestaat en bewoonbaar is.` });
+  }
+  if (a.pandStatus && /sloop|niet gerealiseerd|ingetrokken/i.test(a.pandStatus)) {
+    warnings.push({ code: 'bag_pand_status', severity: 'blokkerend', message: `Pandstatus volgens de BAG: "${a.pandStatus}".` });
+  }
+  if (a.unitsInBuilding !== undefined && a.unitsInBuilding > 1) {
+    warnings.push({ code: 'bag_meerdere_adressen', severity: 'info', message: `Het pand heeft ${a.unitsInBuilding} adressen volgens de BAG: waarschijnlijk een appartement of gemengd pand. Vraag naar de VvE (bijdrage, reservefonds, onderhoudsplan).` });
+  }
+}
+
 /** Verhuurde woningen met label E, F of G moeten volgens het voorgestelde Bbl-besluit per 1-1-2029 minimaal label D hebben. */
 export function checkEnergyLabel(ctx: ParameterContext, p: ProjectInput, exitDate: string, warnings: Warning[]) {
   if (p.strategy !== 'buy_hold' || !p.energyLabel) return;
@@ -335,6 +353,7 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
 
   checkLocalRules(ctx, p, warnings);
   checkRentRegulation(ctx, p, warnings);
+  checkBagAddress(p, warnings);
   checkEnergyLabel(ctx, p, exitDate, warnings);
 
   const metrics = computeMetrics(p, months, transferTax, principals, loanCosts, salePrice);

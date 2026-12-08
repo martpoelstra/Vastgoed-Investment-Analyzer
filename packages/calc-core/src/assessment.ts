@@ -224,7 +224,7 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
 
   // 15. Regels
   const block = r.warnings.find((w) => w.severity === 'blokkerend' && w.code !== 'huur_boven_maximum');
-  const ruleWarn = r.warnings.filter((w) => ['energielabel_2029', 'wws_onbekend'].includes(w.code) && w.severity === 'waarschuwing');
+  const ruleWarn = r.warnings.filter((w) => ['energielabel_2029', 'wws_onbekend', 'bag_gebruiksdoel', 'bag_status'].includes(w.code) && w.severity === 'waarschuwing');
   add({ id: 'regels', label: 'Regels en vergunningen', critical: true, status: block ? 'slecht' : ruleWarn.length ? 'let_op' : 'goed',
     value: block ? 'blokkade' : ruleWarn.length ? `${ruleWarn.length} aandachtspunt${ruleWarn.length > 1 ? 'en' : ''}` : 'geen blokkade',
     explanation: block ? block.message : ruleWarn.length ? ruleWarn.map((w) => w.message).join(' ') : 'Geen blokkerende regels gevonden in de regels die de app kent. Controleer het omgevingsplan.' });
@@ -238,7 +238,7 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
   const items = ['Bouwkundige keuring (dak, gevel, installaties, vocht)', 'Funderingsonderzoek of -historie'];
   if (p.buildYear !== undefined && p.buildYear < 1994) items.push(`Asbestinventarisatie (bouwjaar ${p.buildYear}, vóór 1994)`);
   if (p.buildYear !== undefined && p.buildYear < 1940) items.push('Houten paalfundering of fundering op staal: extra aandacht');
-  if (p.operatingCosts.some((c) => /vve/i.test(c.name))) items.push('VvE-stukken: meerjarenonderhoudsplan, reservefonds, notulen');
+  if (p.operatingCosts.some((c) => /vve/i.test(c.name)) || (p.address?.unitsInBuilding ?? 1) > 1) items.push('VvE-stukken: meerjarenonderhoudsplan, reservefonds, notulen');
   items.push('Erfpacht en erfdienstbaarheden (kadastraal bericht)');
   if (p.municipalityCode === 'GM0014') items.push('Aardbevingsgebied Groningen: schadehistorie en versterkingsopgave');
   if (p.municipalityCode) items.push('Omgevingsplan: toegestaan gebruik, splitsen, uitbreiden');

@@ -8,6 +8,33 @@ export type TaxTreatment = 'direct_aftrekbaar' | 'activeren' | 'afschrijven' | '
 export type Repayment = 'annuitair' | 'lineair' | 'aflossingsvrij';
 export type DataQuality = 'geverifieerd' | 'afgeleid' | 'geschat' | 'ontbrekend';
 
+/** Adres en gebouwgegevens uit de BAG (Kadaster). */
+export interface BagAddress {
+  verblijfsobjectId: string;
+  street: string;
+  houseNumber: number;
+  houseLetter?: string;
+  addition?: string;
+  postcode: string;
+  city: string;
+  /** Gebruiksdoel(en), bijv. "woonfunctie". */
+  usage: string;
+  /** Status van het verblijfsobject, bijv. "Verblijfsobject in gebruik". */
+  status: string;
+  pandId?: string;
+  pandStatus?: string;
+  /** Aantal verblijfsobjecten (adressen) in het pand; meer dan 1 wijst op appartementen of gemengd gebruik. */
+  unitsInBuilding?: number;
+  /** Datum waarop de gegevens zijn opgehaald (ISO). */
+  retrievedOn: string;
+}
+
+/** Waar een veld vandaan komt; ontbreekt het, dan is het eigen invoer. */
+export interface FieldSource {
+  source: string;
+  retrievedOn: string;
+}
+
 export interface CostItem {
   name: string;
   amount: number;
@@ -49,6 +76,10 @@ export interface ProjectInput {
   marketValue?: number;
   /** WOZ-waarde (meest recente beschikking). */
   wozValue: number;
+  /** Adres uit de BAG, als het project via de adreszoeker is aangemaakt. */
+  address?: BagAddress;
+  /** Herkomst per veld, bijv. { livingAreaM2: { source: 'BAG (Kadaster)', retrievedOn: '2026-12-08' } }. */
+  sources?: Record<string, FieldSource>;
   /** Gebruiksoppervlakte wonen in m² (BAG). Nodig voor alle bedragen per m². */
   livingAreaM2?: number;
   /** Bouwjaar (voor de onderzoekslijst: asbest, fundering). */

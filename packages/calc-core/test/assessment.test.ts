@@ -57,3 +57,11 @@ test('toets: referentie per m² beoordeelt aankoopprijs t.o.v. markt', () => {
   const b = assess({ ...G1, livingAreaM2: 100, market: { salePricePerM2: 2400 } }, lib, {});
   assert.equal(b.checks.find((x) => x.id === 'prijs_markt')!.status, 'slecht'); // 110%
 });
+
+test('BAG: geen woonfunctie waarschuwt, pand met meerdere adressen zet VvE op de onderzoekslijst', () => {
+  const address = { verblijfsobjectId: '0014010010984739', street: 'Praediniussingel', houseNumber: 5, postcode: '9711AA', city: 'Groningen', usage: 'kantoorfunctie', status: 'Verblijfsobject in gebruik', unitsInBuilding: 10, retrievedOn: '2026-12-08' };
+  const a = assess({ ...G1, address }, lib, {});
+  assert.ok(a.result.warnings.some((w) => w.code === 'bag_gebruiksdoel'));
+  assert.equal(a.checks.find((c) => c.id === 'regels')!.status, 'let_op');
+  assert.ok(a.checks.find((c) => c.id === 'onderzoek')!.items!.some((i) => i.startsWith('VvE')));
+});

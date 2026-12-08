@@ -7,6 +7,10 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 
 export default defineConfig({
   plugins: [react()],
-  server: { fs: { allow: [repoRoot] } },
+  server: {
+    fs: { allow: [repoRoot] },
+    // Zelfde route als de rewrite op Vercel: de app praat met PDOK via /pdok.
+    proxy: { '/pdok': { target: 'https://api.pdok.nl', changeOrigin: true, rewrite: (path) => path.replace(/^\/pdok/, '') } },
+  },
   build: { outDir: 'dist', sourcemap: true },
 });

@@ -11,3 +11,6 @@ jobs:
       - name: Tests rekenkern
         working-directory: packages/calc-core
         run: node --test test/*.test.ts
+      - name: Tests BAG-koppeling
+        working-directory: apps/web
+        run: node --test src/lib/*.test.ts

@@ -153,3 +153,12 @@ details.more > summary { cursor: pointer; color: var(--accent); padding: 8px 0; 
 .verdict-badge-interessant { background: var(--good-soft); color: var(--good); }
 .verdict-badge-voorwaardelijk { background: var(--warn-soft); color: var(--warn); }
 .verdict-badge-niet_doen { background: var(--bad-soft); color: var(--bad); }
+
+/* Adres opzoeken */
+.lookup { background: var(--accent-soft); border-color: #c8daf3; }
+.lookup-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.lookup-row .field { width: 140px; }
+.lookup-error { color: var(--bad); margin: 8px 0 0; font-size: 13px; }
+.lookup-choices { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; align-items: flex-start; }
+.lookup-choices .choice { text-align: left; }
+.lookup-result { margin-top: 10px; display: flex; flex-direction: column; gap: 3px; }

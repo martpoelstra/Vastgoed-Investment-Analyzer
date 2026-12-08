@@ -1,5 +1,6 @@
 import { normalizeInput, type LoanInput, type ProjectInput } from '../lib/core.ts';
 import { CheckField, NumField, Section, SelectField, TextField } from './Fields.tsx';
+import { AddressLookup } from './AddressLookup.tsx';
 
 /** Korte invoer: de velden waar een belegger eerst naar kijkt. Al het andere heeft standaardwaarden. */
 export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: (p: ProjectInput) => void }) {
@@ -7,7 +8,13 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
   const n = normalizeInput(p);
   const area = p.livingAreaM2 && p.livingAreaM2 > 0 ? p.livingAreaM2 : null;
   const bh = p.strategy === 'buy_hold';
-  const set = (patch: Partial<ProjectInput>) => onChange({ ...p, ...patch });
+  const set = (patch: Partial<ProjectInput>) => {
+    // Een veld dat de gebruiker zelf aanpast is geen BAG-gegeven meer.
+    const sources = { ...(p.sources ?? {}) };
+    for (const k of Object.keys(patch)) delete sources[k];
+    onChange({ ...p, ...patch, sources });
+  };
+  const src = (k: string) => (p.sources?.[k] ? `Bron: ${p.sources[k].source}, ${p.sources[k].retrievedOn}` : undefined);
   const per = (total: number | undefined) => (area && total !== undefined ? Math.round(total / area) : undefined);
 
   const loan: LoanInput | undefined = p.loans[0];
@@ -23,6 +30,7 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
 
   return (
     <form className="editor" onSubmit={(e) => e.preventDefault()}>
+      <AddressLookup value={p} onChange={onChange} />
       <Section title="Het pand">
         <TextField label="Naam of adres" value={p.name} onChange={(name) => set({ name })} />
         <SelectField
@@ -34,10 +42,10 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
           ]}
           onChange={(strategy) => set({ strategy, rent: strategy === 'buy_hold' ? p.rent ?? { monthlyRent: 1000, startMonth: 1, vacancyRate: 0.02, annualIncrease: 0.03 } : p.rent })}
         />
-        <NumField label="Woonoppervlakte (m²)" value={p.livingAreaM2} optional onChange={(v) => set({ livingAreaM2: v })} hint="Gebruiksoppervlakte, zie BAG" />
-        <NumField label="Bouwjaar" value={p.buildYear} optional onChange={(v) => set({ buildYear: v === undefined ? undefined : Math.round(v) })} />
+        <NumField label="Woonoppervlakte (m²)" value={p.livingAreaM2} optional onChange={(v) => set({ livingAreaM2: v })} hint={src('livingAreaM2') ?? 'Gebruiksoppervlakte, zie BAG'} />
+        <NumField label="Bouwjaar" value={p.buildYear} optional hint={src('buildYear')} onChange={(v) => set({ buildYear: v === undefined ? undefined : Math.round(v) })} />
         <TextField label="Energielabel" value={p.energyLabel} onChange={(energyLabel) => set({ energyLabel: energyLabel.toUpperCase() || undefined })} />
-        <NumField label="WOZ-waarde" kind="eur" value={p.wozValue} onChange={(v) => set({ wozValue: v ?? 0 })} />
+        <NumField label="WOZ-waarde" kind="eur" value={p.wozValue} onChange={(v) => set({ wozValue: v ?? 0 })} hint="Zelf overnemen uit het WOZ-waardeloket" />
         <SelectField
           label="Gemeente"
           value={p.municipalityCode ?? ''}
