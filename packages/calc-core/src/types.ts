@@ -27,6 +27,48 @@ export interface BagAddress {
   unitsInBuilding?: number;
   /** Datum waarop de gegevens zijn opgehaald (ISO). */
   retrievedOn: string;
+  /** Ligging (WGS84). */
+  lon?: number;
+  lat?: number;
+}
+
+/** Soort gegeven: bepaalt hoe zwaar het mag wegen. */
+export type DataKind = 'geregistreerd' | 'statistiek' | 'woz' | 'gerealiseerd' | 'vraagprijs' | 'schatting' | 'eigen invoer';
+
+/** Herkomst van een gegeven uit een externe bron. */
+export interface SourceMeta {
+  id: string;
+  name: string;
+  url: string;
+  license: string;
+  kind: DataKind;
+  /** Peiljaar of periode waar de cijfers over gaan. */
+  period?: string;
+  retrievedOn: string;
+  reliability: 'hoog' | 'middel' | 'laag';
+  note?: string;
+}
+
+/** Locatie- en buurtgegevens uit open bronnen (CBS, Kadaster). */
+export interface LocationData {
+  lon: number;
+  lat: number;
+  buurt?: { code: string; name: string; wijkCode?: string; municipalityCode: string; municipalityName: string };
+  buurtStats?: {
+    avgWoz: number | null;
+    housingStock: number | null;
+    pctSingleFamily: number | null;
+    pctMultiFamily: number | null;
+    pctOwnerOccupied: number | null;
+    year: string;
+  };
+  municipalityStats?: {
+    avgWoz: number | null;
+    /** Gemiddelde verkoopprijs bestaande koopwoningen per jaar (gerealiseerd, gemiddelde). */
+    avgSalePrice: Array<{ year: number; value: number }>;
+  };
+  parcel?: { designation: string; sizeM2: number | null; sizeType: string | null };
+  sources: SourceMeta[];
 }
 
 /** Waar een veld vandaan komt; ontbreekt het, dan is het eigen invoer. */
@@ -83,6 +125,8 @@ export interface ProjectInput {
   wozValue: number;
   /** Adres uit de BAG, als het project via de adreszoeker is aangemaakt. */
   address?: BagAddress;
+  /** Buurt-, gemeente- en perceelgegevens bij het adres. */
+  location?: LocationData;
   /** Herkomst per veld, bijv. { livingAreaM2: { source: 'BAG (Kadaster)', retrievedOn: '2026-12-08' } }. */
   sources?: Record<string, FieldSource>;
   /** Gebruiksoppervlakte wonen in m² (BAG). Nodig voor alle bedragen per m². */

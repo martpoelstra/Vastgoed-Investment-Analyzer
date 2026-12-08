@@ -42,6 +42,16 @@ export function pandHrefOf(props: Json): string | null {
   return null;
 }
 
+/** Coördinaat van het verblijfsobject (OGC API standaard: WGS84 lon/lat). */
+export function pointOf(geometry: unknown): { lon?: number; lat?: number } {
+  const g = geometry as { type?: string; coordinates?: unknown } | null;
+  const c = g?.type === 'Point' && Array.isArray(g.coordinates) ? g.coordinates : null;
+  if (!c || typeof c[0] !== 'number' || typeof c[1] !== 'number') return {};
+  // Alleen geldig binnen Nederland; een ander coördinatenstelsel (RD) laten we liever weg.
+  if (c[0] < 3 || c[0] > 7.5 || c[1] < 50.5 || c[1] > 53.7) return {};
+  return { lon: c[0], lat: c[1] };
+}
+
 const INACTIVE = /ingetrokken|niet gerealiseerd/i;
 
 /** Zet het antwoord van verblijfsobject/items om naar kandidaten; ingetrokken objecten vallen af. */
@@ -66,6 +76,7 @@ export function parseVerblijfsobjecten(body: unknown): BagCandidate[] {
       livingAreaM2: int(p.oppervlakte),
       municipalityCode: bron && /^\d{4}$/.test(bron) ? `GM${bron}` : null,
       pandHref: pandHrefOf(p),
+      ...pointOf(f.geometry),
     });
   }
   return out.sort((a, b) => (a.houseLetter ?? '').localeCompare(b.houseLetter ?? '') || (a.addition ?? '').localeCompare(b.addition ?? '', 'nl', { numeric: true }));

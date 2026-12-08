@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { ProjectInput } from '../lib/core.ts';
 import { fetchPand, formatAddress, searchAddress, type BagCandidate } from '../lib/bag.ts';
+import { fetchLocation } from '../lib/sources/index.ts';
+import { NeighbourhoodPanel } from './NeighbourhoodPanel.tsx';
 
 const BAG = 'BAG (Kadaster)';
 
@@ -11,6 +13,7 @@ export function AddressLookup({ value, onChange }: { value: ProjectInput; onChan
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<BagCandidate[] | null>(null);
+  const [failed, setFailed] = useState<string[]>([]);
 
   async function search() {
     setError(null);
@@ -32,7 +35,12 @@ export function AddressLookup({ value, onChange }: { value: ProjectInput; onChan
     setBusy(true);
     setError(null);
     try {
-      const pand = c.pandHref ? await fetchPand(c.pandHref).catch(() => null) : null;
+      const hasPoint = c.lon !== undefined && c.lat !== undefined;
+      const [pand, loc] = await Promise.all([
+        c.pandHref ? fetchPand(c.pandHref).catch(() => null) : Promise.resolve(null),
+        hasPoint ? fetchLocation(c.lon!, c.lat!).catch(() => null) : Promise.resolve(null),
+      ]);
+      setFailed(loc ? loc.failed : hasPoint ? ['CBS buurtgegevens', 'Kadastrale kaart'] : []);
       const today = new Date().toISOString().slice(0, 10);
       const src = { source: BAG, retrievedOn: today };
       const sources = { ...(value.sources ?? {}) };
@@ -51,7 +59,11 @@ export function AddressLookup({ value, onChange }: { value: ProjectInput; onChan
         pandStatus: pand?.status ?? undefined,
         unitsInBuilding: pand?.aantalVerblijfsobjecten ?? undefined,
         retrievedOn: today,
+        lon: c.lon,
+        lat: c.lat,
       };
+      if (loc) next.location = loc.location;
+      else delete next.location;
       if (c.livingAreaM2) {
         next.livingAreaM2 = c.livingAreaM2;
         sources.livingAreaM2 = src;
@@ -122,9 +134,11 @@ export function AddressLookup({ value, onChange }: { value: ProjectInput; onChan
             </a>
             .
           </div>
+          {value.location ? <NeighbourhoodPanel location={value.location} livingAreaM2={value.livingAreaM2} /> : null}
+          {failed.length ? <p className="lookup-error small">Niet bereikbaar: {failed.join(', ')}. De rest is wel ingevuld.</p> : null}
         </div>
       ) : (
-        <p className="muted small">Vult woonoppervlakte, bouwjaar en gemeente automatisch in uit de Basisregistratie Adressen en Gebouwen.</p>
+        <p className="muted small">Vult woonoppervlakte, bouwjaar en gemeente automatisch in uit de Basisregistratie Adressen en Gebouwen, en haalt buurtcijfers (CBS) en het kadastrale perceel op.</p>
       )}
     </fieldset>
   );

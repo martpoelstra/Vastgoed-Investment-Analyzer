@@ -7,6 +7,10 @@
     {
       "source": "/pdok/:path*",
       "destination": "https://api.pdok.nl/:path*"
+    },
+    {
+      "source": "/cbs/:path*",
+      "destination": "https://opendata.cbs.nl/:path*"
     }
   ]
 }
