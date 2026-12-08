@@ -26,6 +26,7 @@ function CostRows({ items, onChange, withMonth, addLabel }: { items: CostItem[];
         <>
           <TextField label="Omschrijving" value={c.name} onChange={(name) => u({ name })} />
           <NumField label="Bedrag" kind="eur" value={c.amount} onChange={(v) => u({ amount: v ?? 0 })} />
+          {!withMonth ? <NumField label="Plus % van koopsom" kind="pct" optional value={c.pctOfPurchase} onChange={(v) => u({ pctOfPurchase: v })} /> : null}
           {withMonth ? <NumField label="Maand na levering" value={c.month ?? 0} onChange={(v) => u({ month: Math.max(0, Math.round(v ?? 0)) })} /> : null}
           <SelectField label="Fiscaal" value={c.taxTreatment} options={treatments} onChange={(taxTreatment) => u({ taxTreatment })} />
           <SelectField label="Zekerheid" value={c.quality ?? 'geschat'} options={quality} onChange={(q) => u({ quality: q })} />
@@ -182,6 +183,7 @@ export function ProjectEditor({ value, onChange }: { value: ProjectInput; onChan
             <>
               <TextField label="Omschrijving" value={c.name} onChange={(name) => u({ name })} />
               <NumField label="Bedrag per jaar" kind="eur" value={c.annualAmount} onChange={(v) => u({ annualAmount: v ?? 0 })} />
+              <NumField label="Plus % van koopsom" kind="pct" optional value={c.pctOfPurchase} onChange={(v) => u({ pctOfPurchase: v })} />
               <NumField label="Indexatie" kind="pct" value={c.indexation ?? 0} onChange={(v) => u({ indexation: v ?? 0 })} />
             </>
           )}

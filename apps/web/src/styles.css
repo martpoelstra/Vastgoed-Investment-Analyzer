@@ -162,3 +162,7 @@ details.more > summary { cursor: pointer; color: var(--accent); padding: 8px 0; 
 .lookup-choices { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; align-items: flex-start; }
 .lookup-choices .choice { text-align: left; }
 .lookup-result { margin-top: 10px; display: flex; flex-direction: column; gap: 3px; }
+
+.verdict-onvolledig { border-left-color: #8a8a8a; background: var(--surface-2); }
+.verdict-badge-onvolledig { background: var(--surface-2); color: var(--text-2); }
+.verdict-onvolledig ul { margin: 0 0 8px; padding-left: 18px; }

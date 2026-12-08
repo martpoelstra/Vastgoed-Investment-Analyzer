@@ -38,6 +38,8 @@ export interface FieldSource {
 export interface CostItem {
   name: string;
   amount: number;
+  /** Deel dat meebeweegt met de koopsom (0,01 = 1%); komt bovenop amount. */
+  pctOfPurchase?: number;
   /** Maand waarin de kosten vallen; 0 = levering. */
   month?: number;
   taxTreatment: TaxTreatment;
@@ -60,6 +62,9 @@ export interface LoanInput {
 export interface OperatingCost {
   name: string;
   annualAmount: number;
+  /** Jaarbedrag als fractie van de koopsom (bijv. onderhoud 1%); komt bovenop annualAmount. */
+  pctOfPurchase?: number;
+  quality?: DataQuality;
   /** Jaarlijkse indexatie, standaard 0. */
   indexation?: number;
 }
@@ -127,6 +132,9 @@ export interface ProjectInput {
     annualValueGrowth?: number;
     /** Verkoopprijs per m²; met livingAreaM2 vervangt dit salePrice. */
     salePricePerM2?: number;
+    /** Verkoopwaarde zonder verbouwing (voor het bod zonder verbouwing). */
+    salePriceWithoutRenovation?: number;
+    salePriceWithoutRenovationPerM2?: number;
     /** Factor op de verkoopprijs (scenario's), standaard 1. */
     salePriceFactor?: number;
     saleCostsPct?: number;

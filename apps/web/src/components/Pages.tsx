@@ -18,6 +18,7 @@ function evaluate(projects: SavedProject[], profile: Profile, includeProposals: 
     try {
       const a = assess(p.input, library, { equityAvailable: profile.equityAvailable, minMonthlyCashflow: profile.minMonthlyCashflow, targetIrr: profile.targetIrr }, undefined, { includeProposals });
       const r = a.result;
+      if (!r) return { p, r: null, a, fits: false, reasons: [`ontbreekt: ${a.missing.join(', ')}`] };
       const m = r.metrics;
       const reasons: string[] = [];
       if (m.requiredEquityInclBuffer > profile.equityAvailable) reasons.push(`eigen vermogen ${euro(m.requiredEquityInclBuffer)} boven ${euro(profile.equityAvailable)}`);
@@ -35,7 +36,7 @@ function evaluate(projects: SavedProject[], profile: Profile, includeProposals: 
 
 export function Dashboard({ projects, profile, includeProposals, open, create }: { projects: SavedProject[]; profile: Profile; includeProposals: boolean; open: (id: string) => void; create: (kind: 'buy_hold' | 'buy_renovate_sell') => void }) {
   const rows = useMemo(() => evaluate(projects, profile, includeProposals), [projects, profile, includeProposals]);
-  const rank = { interessant: 0, voorwaardelijk: 1, niet_doen: 2 } as const;
+  const rank = { interessant: 0, voorwaardelijk: 1, niet_doen: 2, onvolledig: 3 } as const;
   rows.sort((x, y) => (x.a ? rank[x.a.verdict.level] : 3) - (y.a ? rank[y.a.verdict.level] : 3) || (y.r?.metrics.irr ?? -9) - (x.r?.metrics.irr ?? -9));
   const fitting = rows.filter((r) => r.fits).length;
   return (

@@ -45,7 +45,7 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
         <NumField label="Woonoppervlakte (m²)" value={p.livingAreaM2} optional onChange={(v) => set({ livingAreaM2: v })} hint={src('livingAreaM2') ?? 'Gebruiksoppervlakte, zie BAG'} />
         <NumField label="Bouwjaar" value={p.buildYear} optional hint={src('buildYear')} onChange={(v) => set({ buildYear: v === undefined ? undefined : Math.round(v) })} />
         <TextField label="Energielabel" value={p.energyLabel} onChange={(energyLabel) => set({ energyLabel: energyLabel.toUpperCase() || undefined })} />
-        <NumField label="WOZ-waarde" kind="eur" value={p.wozValue} onChange={(v) => set({ wozValue: v ?? 0 })} hint="Zelf overnemen uit het WOZ-waardeloket" />
+        <NumField label="WOZ-waarde" kind="eur" value={p.wozValue || undefined} optional onChange={(v) => set({ wozValue: v ?? 0 })} hint="Zelf overnemen uit het WOZ-waardeloket" />
         <SelectField
           label="Gemeente"
           value={p.municipalityCode ?? ''}
@@ -59,15 +59,25 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
       </Section>
 
       <Section title="Aankoop en verbouwing">
-        <NumField label="Koopsom" kind="eur" value={n.purchasePrice} onChange={(v) => { const q = { ...p, purchasePrice: v ?? 0 }; delete q.purchasePricePerM2; onChange(q); }} />
+        <NumField label="Koopsom" kind="eur" value={n.purchasePrice || undefined} optional onChange={(v) => { const q = { ...p, purchasePrice: v ?? 0 }; delete q.purchasePricePerM2; onChange(q); }} />
         <NumField label="Koopsom per m²" kind="eur" optional value={per(n.purchasePrice)} onChange={(v) => set({ purchasePricePerM2: v })} hint={area ? undefined : 'Vul eerst de oppervlakte in'} />
+        <NumField
+          label="Aankoopmakelaar (% van koopsom)"
+          kind="pct"
+          optional
+          value={p.acquisitionCosts.find((c) => c.name === 'Aankoopmakelaar')?.pctOfPurchase}
+          onChange={(v) => {
+            const rest = p.acquisitionCosts.filter((c) => c.name !== 'Aankoopmakelaar');
+            set({ acquisitionCosts: v ? [...rest, { name: 'Aankoopmakelaar', amount: 0, pctOfPurchase: v, taxTreatment: 'activeren', quality: 'geschat' }] : rest });
+          }}
+        />
         <NumField label="Verbouwing per m²" kind="eur" optional value={p.investmentPerM2} onChange={(v) => set({ investmentPerM2: v })} />
         <NumField label="Onvoorzien" kind="pct" optional value={p.investmentContingencyPct} onChange={(v) => set({ investmentContingencyPct: v })} hint="Vuistregel: 10% van de verbouwing" />
       </Section>
 
       {bh ? (
         <Section title="Verhuur">
-          <NumField label="Huur per maand" kind="eur" value={n.rent?.monthlyRent} onChange={(v) => { const rent = { ...p.rent!, monthlyRent: v ?? 0 }; delete rent.rentPerM2PerMonth; set({ rent }); }} />
+          <NumField label="Huur per maand" kind="eur" value={n.rent?.monthlyRent || undefined} optional onChange={(v) => { const rent = { ...p.rent!, monthlyRent: v ?? 0 }; delete rent.rentPerM2PerMonth; set({ rent }); }} />
           <NumField label="Huur per m² per maand" kind="eur" optional value={area && n.rent ? Math.round((n.rent.monthlyRent / area) * 100) / 100 : undefined} onChange={(v) => set({ rent: { ...p.rent!, rentPerM2PerMonth: v } })} />
           <NumField label="WWS-punten" optional value={p.rent?.wwsPoints} onChange={(v) => set({ rent: { ...p.rent!, wwsPoints: v === undefined ? undefined : Math.round(v) } })} hint="Huurprijscheck Rijksoverheid" />
         </Section>
@@ -83,6 +93,7 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
           <>
             <NumField label="Verkoopprijs" kind="eur" optional value={n.exit.salePrice} onChange={(v) => { const exit = { ...p.exit, salePrice: v }; delete exit.salePricePerM2; set({ exit }); }} />
             <NumField label="Verkoopprijs per m²" kind="eur" optional value={per(n.exit.salePrice)} onChange={(v) => set({ exit: { ...p.exit, salePricePerM2: v } })} />
+            <NumField label="Verkoopwaarde zonder verbouwing" kind="eur" optional value={n.exit.salePriceWithoutRenovation} onChange={(v) => { const exit = { ...p.exit, salePriceWithoutRenovation: v }; delete exit.salePriceWithoutRenovationPerM2; set({ exit }); }} hint="Voor het bod zonder verbouwing" />
             <NumField label="Doorlooptijd tot verkoop (maanden)" value={p.exit.holdingMonths} onChange={(v) => set({ exit: { ...p.exit, holdingMonths: Math.max(1, Math.round(v ?? 1)) } })} />
           </>
         )}

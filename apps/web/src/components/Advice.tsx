@@ -32,6 +32,18 @@ function CheckRow({ c }: { c: Check }) {
 
 /** Advieskaart en investeringstoets. */
 export function Advice({ a }: { a: Assessment }) {
+  if (!a.result) {
+    return (
+      <div className="advice">
+        <div className="verdict verdict-onvolledig">
+          <div className="verdict-title">{a.verdict.title}</div>
+          <p className="verdict-text">Vul eerst in:</p>
+          <ul>{a.missing.map((x) => <li key={x}>{x}</li>)}</ul>
+          <p className="muted small">Tip: zoek het adres op in het Kadaster; oppervlakte, bouwjaar en gemeente worden dan ingevuld. De WOZ-waarde neem je over uit het WOZ-waardeloket.</p>
+        </div>
+      </div>
+    );
+  }
   const m = a.result.metrics;
   const bh = a.result.input.strategy === 'buy_hold';
   const attention = a.checks.filter((c) => c.status === 'slecht' || c.status === 'let_op' || c.status === 'onbekend');
@@ -49,6 +61,10 @@ export function Advice({ a }: { a: Assessment }) {
             <span>Maximaal bod</span>
             <strong>{a.bid.maxPrice === null ? '–' : euro(a.bid.maxPrice)}</strong>
             {a.bid.perM2 ? <em>{euro(a.bid.perM2)} per m²</em> : null}
+            {a.bid.withoutRenovation ? (
+              <em>zonder verbouwing: {a.bid.withoutRenovation.maxPrice !== null ? euro(a.bid.withoutRenovation.maxPrice) : a.bid.withoutRenovation.unavailable ?? 'niet haalbaar'}</em>
+            ) : null}
+            {a.bid.financeLimit !== null && a.bid.maxPrice !== null && a.bid.financeLimit < a.bid.maxPrice ? <em>bankeis tot {euro(a.bid.financeLimit)}</em> : null}
           </div>
           <div>
             <span>Eigen vermogen</span>

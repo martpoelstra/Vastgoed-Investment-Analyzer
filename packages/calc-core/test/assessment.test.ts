@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze, normalizeInput } from '../src/analyze.ts';
 import { assess } from '../src/assessment.ts';
+import { priceVariant } from '../src/scenarios.ts';
 import { loadLibrary, G1, G6, G7_below } from './fixtures.ts';
 
 const lib = loadLibrary();
@@ -61,7 +62,48 @@ test('toets: referentie per m² beoordeelt aankoopprijs t.o.v. markt', () => {
 test('BAG: geen woonfunctie waarschuwt, pand met meerdere adressen zet VvE op de onderzoekslijst', () => {
   const address = { verblijfsobjectId: '0014010010984739', street: 'Praediniussingel', houseNumber: 5, postcode: '9711AA', city: 'Groningen', usage: 'kantoorfunctie', status: 'Verblijfsobject in gebruik', unitsInBuilding: 10, retrievedOn: '2026-12-08' };
   const a = assess({ ...G1, address }, lib, {});
-  assert.ok(a.result.warnings.some((w) => w.code === 'bag_gebruiksdoel'));
+  assert.ok(a.result!.warnings.some((w) => w.code === 'bag_gebruiksdoel'));
   assert.equal(a.checks.find((c) => c.id === 'regels')!.status, 'let_op');
   assert.ok(a.checks.find((c) => c.id === 'onderzoek')!.items!.some((i) => i.startsWith('VvE')));
+});
+
+test('stap 1: zonder koopsom, WOZ of huur rekent de toets niet en noemt wat ontbreekt', () => {
+  const a = assess({ ...G1, purchasePrice: 0, wozValue: 0, rent: { ...G1.rent!, monthlyRent: 0 } }, lib, {});
+  assert.equal(a.verdict.level, 'onvolledig');
+  assert.equal(a.result, null);
+  assert.equal(a.missing.length, 3);
+});
+
+test('stap 1: kosten in % van de koopsom bewegen mee bij een ander bod', () => {
+  const p = { ...G1, acquisitionCosts: [...G1.acquisitionCosts, { name: 'Aankoopmakelaar', amount: 0, pctOfPurchase: 0.01, taxTreatment: 'activeren' as const }] };
+  const base = analyze(p, lib, { skipBreakEven: true }).metrics.totalInvestment;
+  near(base - analyze(G1, lib, { skipBreakEven: true }).metrics.totalInvestment, 2650, 1e-6);
+  const v = priceVariant(p, 200000, 300000);
+  near(v.acquisitionCosts.find((c) => c.name === 'Aankoopmakelaar')!.amount, 2000, 1e-6);
+});
+
+test('stap 1: huurstijging wordt begrensd op het wettelijke maximum', () => {
+  const vrij = { ...G1, rent: { ...G1.rent!, monthlyRent: 1600, wwsPoints: 200, annualIncrease: 0.08 } };
+  const r = analyze(vrij, lib, { skipBreakEven: true });
+  assert.ok(r.warnings.some((w) => w.code === 'huurstijging_begrensd'));
+  const y1 = r.months[1].rent, y2 = r.months[13].rent;
+  near(y2 / y1 - 1, 0.044, 1e-9);
+});
+
+test('stap 1: bod volgt je eigen eisen; de bankeis staat apart', () => {
+  const a = assess(G1, lib, { equityAvailable: 200000, minMonthlyCashflow: -400 });
+  assert.notEqual(a.bid.binding, 'dscr');
+  assert.ok(a.bid.financeLimit !== null);
+  assert.ok(a.bid.financeLimit! < a.bid.maxPrice!, 'bankeis is hier strenger dan de eigen eisen');
+  assert.match(a.verdict.text, /bankeis/);
+});
+
+test('stap 1: bod zonder en met verbouwing', () => {
+  const brs = { ...G6, exit: { ...G6.exit, salePriceWithoutRenovation: 320000 } };
+  const a = assess(brs, lib, { equityAvailable: 200000 });
+  assert.ok(a.bid.withoutRenovation && a.bid.withoutRenovation.maxPrice !== null);
+  const b = assess(G6, lib, { equityAvailable: 200000 });
+  assert.equal(b.bid.withoutRenovation!.unavailable, 'vul de verkoopwaarde zonder verbouwing in');
+  const c = assess(G1, lib, {});
+  assert.equal(c.bid.withoutRenovation, null);
 });

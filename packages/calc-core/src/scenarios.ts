@@ -21,15 +21,11 @@ export const DEFAULT_SCENARIOS: Record<'conservatief' | 'realistisch' | 'optimis
 };
 
 export function applyOverrides(input: ProjectInput, o: ScenarioOverrides): ProjectInput {
-  const p = normalizeInput(input);
-  const q: ProjectInput = structuredClone(p);
-  if (o.purchasePriceFactor !== undefined) {
-    // Zelfde logica als de aankoopprijs-calculator: LTV-lening schaalt mee met de koopsom, verkoopprijs blijft gelijk.
-    const v = priceVariant(p, p.purchasePrice * o.purchasePriceFactor, salePriceOf(p));
-    q.purchasePrice = v.purchasePrice;
-    q.marketValue = v.marketValue;
-    q.exit = { ...q.exit, salePrice: v.exit.salePrice, salePriceFactor: 1 };
-  }
+  // Zelfde logica als de aankoopprijs-calculator: LTV-lening en %-kosten bewegen mee met de koopsom, verkoopprijs blijft gelijk.
+  const q: ProjectInput =
+    o.purchasePriceFactor !== undefined
+      ? priceVariant(input, normalizeInput(input).purchasePrice * o.purchasePriceFactor, salePriceOf(input))
+      : normalizeInput(input);
   if (q.rent) {
     if (o.rentFactor !== undefined) q.rent.monthlyRent *= o.rentFactor;
     if (o.vacancyRate !== undefined) q.rent.vacancyRate = o.vacancyRate;
@@ -97,8 +93,8 @@ export function maxPurchasePrice(input: ProjectInput, lib: ParameterLibrary, c: 
   const p = normalizeInput(input);
   const opts = { ...options, skipBreakEven: true };
   const mv = p.marketValue ?? p.purchasePrice;
-  const frozenSale = salePriceOf(p);
-  const at = (price: number) => analyze(priceVariant(p, price, frozenSale), lib, opts).metrics;
+  const frozenSale = salePriceOf(input);
+  const at = (price: number) => analyze(priceVariant(input, price, frozenSale), lib, opts).metrics;
   const hi = mv * 3;
   const checks: Record<string, (price: number) => number> = {};
   if (c.targetIrr !== undefined) checks.doelrendement = (x) => (at(x).irr ?? -1) - c.targetIrr!;
@@ -124,13 +120,14 @@ export function maxPurchasePrice(input: ProjectInput, lib: ParameterLibrary, c: 
 
 /** Variant van een project bij een andere koopsom: LTV-leningen op de koopsom, verkoopprijs vast. */
 export function priceVariant(input: ProjectInput, price: number, frozenSalePrice: number): ProjectInput {
-  const p = normalizeInput(input);
-  return {
-    ...p,
-    purchasePrice: price,
-    marketValue: price,
-    exit: { ...p.exit, salePrice: frozenSalePrice, salePriceFactor: 1 },
-  };
+  // Eerst de koopsom zetten, dan normaliseren: kosten in % van de koopsom bewegen zo mee.
+  const raw: ProjectInput = structuredClone(input);
+  delete raw.purchasePricePerM2;
+  raw.purchasePrice = price;
+  raw.marketValue = price;
+  raw.exit = { ...raw.exit, salePrice: frozenSalePrice, salePriceFactor: 1 };
+  delete raw.exit.salePricePerM2;
+  return normalizeInput(raw);
 }
 
 /** Winst voor belasting gedeeld door de totale investering (ontwikkelaarsmaatstaf 'profit on cost'). */
