@@ -49,6 +49,49 @@ export interface SourceMeta {
   note?: string;
 }
 
+export type DwellingType = 'appartement' | 'tussenwoning' | 'hoekwoning' | 'twee-onder-een-kap' | 'vrijstaand';
+/** Staat van een woning, in vaste niveaus zodat woningen eerlijk te vergelijken zijn. */
+export type Condition = 'opknapper' | 'gedateerd' | 'goed' | 'gerenoveerd';
+
+/** Een vergelijkbare woning die de gebruiker invoert; oppervlakte, bouwjaar en ligging komen bij voorkeur uit de BAG. */
+export interface Comparable {
+  id: string;
+  /** aankoop: in de staat waarin je koopt; verkoop: in de staat waarin je verkoopt (na verbouwing). */
+  group: 'aankoop' | 'verkoop';
+  street?: string;
+  houseNumber?: number;
+  houseLetter?: string;
+  addition?: string;
+  postcode?: string;
+  city?: string;
+  price: number;
+  priceType: 'verkocht' | 'vraagprijs';
+  /** Verkoopdatum (verkocht) of datum van de vraagprijs, ISO. */
+  date: string;
+  livingAreaM2?: number;
+  buildYear?: number;
+  dwellingType?: DwellingType;
+  condition?: Condition;
+  energyLabel?: string;
+  unitsInBuilding?: number;
+  lon?: number;
+  lat?: number;
+  /** Herkomst per veld (bijv. BAG voor oppervlakte). */
+  sources?: Record<string, FieldSource>;
+  /** Waar de prijs vandaan komt, bijv. "Funda verkocht" of "makelaar". */
+  priceSource?: string;
+  note?: string;
+}
+
+/** Prijsindex bestaande koopwoningen per kwartaal (CBS), om oudere verkopen naar nu te brengen. */
+export interface PriceIndexSeries {
+  regionCode: string;
+  regionName: string;
+  /** Perioden als "2025KW03". */
+  points: Array<{ period: string; value: number }>;
+  source: SourceMeta;
+}
+
 /** Locatie- en buurtgegevens uit open bronnen (CBS, Kadaster). */
 export interface LocationData {
   lon: number;
@@ -68,6 +111,8 @@ export interface LocationData {
     avgSalePrice: Array<{ year: number; value: number }>;
   };
   parcel?: { designation: string; sizeM2: number | null; sizeType: string | null };
+  province?: { code: string; name: string };
+  priceIndex?: PriceIndexSeries;
   sources: SourceMeta[];
 }
 
@@ -125,6 +170,12 @@ export interface ProjectInput {
   wozValue: number;
   /** Adres uit de BAG, als het project via de adreszoeker is aangemaakt. */
   address?: BagAddress;
+  /** Type en staat van deze woning, nu en na de verbouwing. */
+  dwellingType?: DwellingType;
+  condition?: Condition;
+  conditionAfter?: Condition;
+  /** Vergelijkbare woningen voor de waardering per m². */
+  comparables?: Comparable[];
   /** Buurt-, gemeente- en perceelgegevens bij het adres. */
   location?: LocationData;
   /** Herkomst per veld, bijv. { livingAreaM2: { source: 'BAG (Kadaster)', retrievedOn: '2026-12-08' } }. */

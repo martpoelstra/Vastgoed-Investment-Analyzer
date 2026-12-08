@@ -1,6 +1,10 @@
-import { normalizeInput, type LoanInput, type ProjectInput } from '../lib/core.ts';
+import { CONDITION_DESCRIPTION, CONDITION_LABEL, DWELLING_LABEL, normalizeInput, type Condition, type DwellingType, type LoanInput, type ProjectInput } from '../lib/core.ts';
 import { CheckField, NumField, Section, SelectField, TextField } from './Fields.tsx';
 import { AddressLookup } from './AddressLookup.tsx';
+import { Comparables } from './Comparables.tsx';
+
+const typeOptions: Array<[string, string]> = [['', 'Kies…'], ...(Object.entries(DWELLING_LABEL) as Array<[string, string]>)];
+const conditionOptions: Array<[string, string]> = [['', 'Kies…'], ...(Object.entries(CONDITION_LABEL) as Array<[string, string]>)];
 
 /** Korte invoer: de velden waar een belegger eerst naar kijkt. Al het andere heeft standaardwaarden. */
 export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: (p: ProjectInput) => void }) {
@@ -11,7 +15,7 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
   const set = (patch: Partial<ProjectInput>) => {
     // Een veld dat de gebruiker zelf aanpast is geen BAG-gegeven meer.
     const sources = { ...(p.sources ?? {}) };
-    for (const k of Object.keys(patch)) delete sources[k];
+    for (const k of Object.keys(patch)) for (const s of Object.keys(sources)) if (s === k || s.startsWith(k + '.')) delete sources[s];
     onChange({ ...p, ...patch, sources });
   };
   const src = (k: string) => (p.sources?.[k] ? `Bron: ${p.sources[k].source}, ${p.sources[k].retrievedOn}` : undefined);
@@ -44,6 +48,19 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
         />
         <NumField label="Woonoppervlakte (m²)" value={p.livingAreaM2} optional onChange={(v) => set({ livingAreaM2: v })} hint={src('livingAreaM2') ?? 'Gebruiksoppervlakte, zie BAG'} />
         <NumField label="Bouwjaar" value={p.buildYear} optional hint={src('buildYear')} onChange={(v) => set({ buildYear: v === undefined ? undefined : Math.round(v) })} />
+        <label className="field">
+          <span className="field-label">Type woning</span>
+          <select value={p.dwellingType ?? ''} onChange={(e) => set({ dwellingType: (e.target.value || undefined) as DwellingType | undefined })}>
+            {typeOptions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">Staat nu</span>
+          <select value={p.condition ?? ''} onChange={(e) => set({ condition: (e.target.value || undefined) as Condition | undefined })}>
+            {conditionOptions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          {p.condition ? <span className="field-hint">{CONDITION_DESCRIPTION[p.condition]}</span> : null}
+        </label>
         <TextField label="Energielabel" value={p.energyLabel} onChange={(energyLabel) => set({ energyLabel: energyLabel.toUpperCase() || undefined })} />
         <NumField label="WOZ-waarde" kind="eur" value={p.wozValue || undefined} optional onChange={(v) => set({ wozValue: v ?? 0 })} hint="Zelf overnemen uit het WOZ-waardeloket" />
         <SelectField
@@ -91,9 +108,15 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
           </>
         ) : (
           <>
-            <NumField label="Verkoopprijs" kind="eur" optional value={n.exit.salePrice} onChange={(v) => { const exit = { ...p.exit, salePrice: v }; delete exit.salePricePerM2; set({ exit }); }} />
+            <label className="field">
+              <span className="field-label">Staat na verbouwing</span>
+              <select value={p.conditionAfter ?? ''} onChange={(e) => set({ conditionAfter: (e.target.value || undefined) as Condition | undefined })}>
+                {conditionOptions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </select>
+            </label>
+            <NumField label="Verkoopprijs" kind="eur" optional hint={src('exit.salePrice')} value={n.exit.salePrice} onChange={(v) => { const exit = { ...p.exit, salePrice: v }; delete exit.salePricePerM2; set({ exit }); }} />
             <NumField label="Verkoopprijs per m²" kind="eur" optional value={per(n.exit.salePrice)} onChange={(v) => set({ exit: { ...p.exit, salePricePerM2: v } })} />
-            <NumField label="Verkoopwaarde zonder verbouwing" kind="eur" optional value={n.exit.salePriceWithoutRenovation} onChange={(v) => { const exit = { ...p.exit, salePriceWithoutRenovation: v }; delete exit.salePriceWithoutRenovationPerM2; set({ exit }); }} hint="Voor het bod zonder verbouwing" />
+            <NumField label="Verkoopwaarde zonder verbouwing" kind="eur" optional value={n.exit.salePriceWithoutRenovation} onChange={(v) => { const exit = { ...p.exit, salePriceWithoutRenovation: v }; delete exit.salePriceWithoutRenovationPerM2; set({ exit }); }} hint={src('exit.salePriceWithoutRenovation') ?? 'Voor het bod zonder verbouwing'} />
             <NumField label="Doorlooptijd tot verkoop (maanden)" value={p.exit.holdingMonths} onChange={(v) => set({ exit: { ...p.exit, holdingMonths: Math.max(1, Math.round(v ?? 1)) } })} />
           </>
         )}
@@ -113,7 +136,9 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
         />
       </Section>
 
-      <Section title="Markt in de buurt" note="Prijzen per m² van vergelijkbare woningen. Hiermee toetst de app of je goed inkoopt en realistisch rekent.">
+      <Comparables value={p} onChange={onChange} />
+
+      <Section title="Eigen marktinschatting" note="Alleen nodig als je (nog) geen vergelijkbare woningen hebt ingevoerd; vergelijkbare woningen gaan voor. Wordt getoond als eigen invoer.">
         <NumField label="Verkoopprijs per m²" kind="eur" optional value={p.market?.salePricePerM2} onChange={(v) => set({ market: { ...p.market, salePricePerM2: v } })} />
         {bh ? <NumField label="Huur per m² per maand" kind="eur" optional value={p.market?.rentPerM2PerMonth} onChange={(v) => set({ market: { ...p.market, rentPerM2PerMonth: v } })} /> : null}
       </Section>
