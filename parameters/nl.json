@@ -415,6 +415,34 @@
       "checked_on": "2026-12-04",
       "checked_by": "Claude (deskresearch)",
       "notes": "Wijzigingsbesluit Bbl in juli 2026 naar beide Kamers gestuurd (voorhang); status bijwerken zodra het besluit is vastgesteld. Geen verhuurverbod; gemeente handhaaft."
+    },
+    {
+      "key": "btw.tarief_algemeen",
+      "label": "Btw algemeen tarief",
+      "value": 0.21,
+      "valid_from": "2012-10-01",
+      "valid_to": null,
+      "source_title": "Belastingdienst - Tarieven en vrijstellingen btw",
+      "source_url": "https://www.belastingdienst.nl/wps/wcm/connect/bldcontentnl/belastingdienst/zakelijk/btw/tarieven_en_vrijstellingen/",
+      "notes": "Geldt voor de meeste bouw- en verbouwingswerk, materialen, notaris en makelaar.",
+      "unit": "fractie",
+      "status": "geldend",
+      "checked_on": "2026-12-08",
+      "checked_by": "Claude (deskresearch)"
+    },
+    {
+      "key": "btw.tarief_verlaagd",
+      "label": "Btw verlaagd tarief",
+      "value": 0.09,
+      "valid_from": "2019-01-01",
+      "valid_to": null,
+      "source_title": "Belastingdienst - Tarieven en vrijstellingen btw",
+      "source_url": "https://www.belastingdienst.nl/wps/wcm/connect/bldcontentnl/belastingdienst/zakelijk/btw/tarieven_en_vrijstellingen/",
+      "notes": "Bij woningen ouder dan 2 jaar o.a. voor schilderen, stukadoren, behangen en de arbeid van isoleren (isolatiemateriaal 21%). Vakantiewoningen en logies sinds 2026 21%.",
+      "unit": "fractie",
+      "status": "geldend",
+      "checked_on": "2026-12-08",
+      "checked_by": "Claude (deskresearch)"
     }
   ]
 }

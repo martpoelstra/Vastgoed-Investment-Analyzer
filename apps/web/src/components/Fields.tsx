@@ -115,3 +115,36 @@ export function ListEditor<T>({ items, onChange, render, make, addLabel }: { ite
     </div>
   );
 }
+
+/** Btw bij een bedrag: tarief en of het bedrag inclusief of exclusief btw is. */
+const VAT_OPTIONS: Array<[string, string]> = [
+  ['', 'Geen btw / niet uitgesplitst'],
+  ['excl:0.21', 'Excl. 21% btw (offerte)'],
+  ['incl:0.21', 'Incl. 21% btw'],
+  ['excl:0.09', 'Excl. 9% btw'],
+  ['incl:0.09', 'Incl. 9% btw'],
+  ['excl:0', '0% btw'],
+];
+
+export function vatKey(v: { vatRate?: number; exclVat?: boolean }): string {
+  if (v.vatRate === undefined) return '';
+  if (v.vatRate === 0) return 'excl:0';
+  return `${v.exclVat ? 'excl' : 'incl'}:${v.vatRate}`;
+}
+
+export function parseVatKey(k: string): { vatRate?: number; exclVat?: boolean } {
+  if (!k) return { vatRate: undefined, exclVat: undefined };
+  const [basis, rate] = k.split(':');
+  return { vatRate: Number(rate), exclVat: basis === 'excl' };
+}
+
+export function VatField({ label = 'Btw', value, onChange }: { label?: string; value: { vatRate?: number; exclVat?: boolean }; onChange: (v: { vatRate?: number; exclVat?: boolean }) => void }) {
+  return (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      <select value={vatKey(value)} onChange={(e) => onChange(parseVatKey(e.target.value))}>
+        {VAT_OPTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+      </select>
+    </label>
+  );
+}

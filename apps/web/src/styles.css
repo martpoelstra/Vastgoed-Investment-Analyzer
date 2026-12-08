@@ -192,3 +192,19 @@ details.more > summary { cursor: pointer; color: var(--accent); padding: 8px 0; 
 .comps-add-actions { display: flex; gap: 10px; align-items: center; }
 .comps-premium { margin: 10px 0 0; font-size: 13px; }
 .nowrap { white-space: nowrap; }
+.vat-reason { margin: 0 0 6px; font-size: 13px; grid-column: 1 / -1; }
+.overview { margin-top: 24px; border-top: 1px solid var(--border); padding-top: 12px; }
+.overview-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.overview-head h2 { margin: 0 0 8px; font-size: 18px; }
+.overview-head .tabs { margin-bottom: 8px; border-bottom: none; align-items: center; }
+.sheet-wrap { overflow-x: auto; }
+.sheet { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sheet th { text-align: left; font-weight: 600; font-size: 12px; background: #eef2f7; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; position: sticky; top: 0; }
+.sheet td { padding: 4px 8px; border-bottom: 1px solid #eef0f3; }
+.sheet td.num { text-align: right; white-space: nowrap; }
+.sheet .sheet-section td { background: #f6f7f9; font-weight: 600; padding-top: 10px; }
+.sheet .sheet-total td { font-weight: 600; border-top: 1px solid #999; }
+.sheet tr.strong td:first-child, .sheet td.strong { font-weight: 600; }
+.sheet td.neg { color: var(--bad); }
+.sheet.cf td:first-child { white-space: nowrap; }
+@media print { .overview .tabs { display: none; } }
