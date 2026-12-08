@@ -9,6 +9,34 @@ const eur = (x: number) => 'EUR ' + x.toLocaleString('nl-NL', { minimumFractionD
 
 export interface AnalyzeOptions extends LookupOptions {}
 
+/**
+ * Zet invoer per m² om naar totaalbedragen en maakt de posten voor verbouwing per m² en onvoorzien.
+ * Idempotent: na normalisatie staan er geen velden per m² meer die nogmaals omgezet worden.
+ */
+export function normalizeInput(input: ProjectInput): ProjectInput {
+  const p: ProjectInput = structuredClone(input);
+  const area = p.livingAreaM2 && p.livingAreaM2 > 0 ? p.livingAreaM2 : null;
+  if (area) {
+    if (p.purchasePricePerM2 !== undefined) p.purchasePrice = p.purchasePricePerM2 * area;
+    if (p.rent?.rentPerM2PerMonth !== undefined) p.rent.monthlyRent = p.rent.rentPerM2PerMonth * area;
+    if (p.exit.salePricePerM2 !== undefined) p.exit.salePrice = p.exit.salePricePerM2 * area;
+    if (p.investmentPerM2) p.investments = [...p.investments, { name: 'Verbouwing (per m²)', amount: p.investmentPerM2 * area, month: 1, taxTreatment: 'activeren', quality: 'geschat' }];
+  }
+  if (p.investmentContingencyPct && p.investmentContingencyPct > 0) {
+    const base = p.investments.filter((c) => !/onvoorzien/i.test(c.name)).reduce((s, c) => s + c.amount, 0);
+    if (base > 0) {
+      const month = Math.min(...p.investments.map((c) => c.month ?? 0));
+      p.investments = [...p.investments, { name: 'Onvoorzien', amount: base * p.investmentContingencyPct, month, taxTreatment: 'activeren', quality: 'geschat' }];
+    }
+  }
+  delete p.purchasePricePerM2;
+  delete p.investmentPerM2;
+  delete p.investmentContingencyPct;
+  if (p.rent) delete p.rent.rentPerM2PerMonth;
+  delete p.exit.salePricePerM2;
+  return p;
+}
+
 function marketValueOf(p: ProjectInput): number {
   return p.marketValue ?? p.purchasePrice;
 }
@@ -26,7 +54,8 @@ export function transferTaxRate(ctx: ParameterContext, p: ProjectInput): number 
   return ctx.num(key, p.deliveryDate);
 }
 
-export function salePriceOf(p: ProjectInput): number {
+export function salePriceOf(input: ProjectInput): number {
+  const p = normalizeInput(input);
   const f = p.exit.salePriceFactor ?? 1;
   if (p.exit.salePrice !== undefined) return p.exit.salePrice * f;
   const g = p.exit.annualValueGrowth ?? 0;
@@ -92,6 +121,24 @@ export function checkRentRegulation(ctx: ParameterContext, p: ProjectInput, warn
   }
 }
 
+/** Signalen uit de BAG: gebruiksdoel, status van object en pand, meerdere adressen in het pand. */
+export function checkBagAddress(p: ProjectInput, warnings: Warning[]) {
+  const a = p.address;
+  if (!a) return;
+  if (a.usage && !/woonfunctie/i.test(a.usage)) {
+    warnings.push({ code: 'bag_gebruiksdoel', severity: 'waarschuwing', message: `Gebruiksdoel volgens de BAG is "${a.usage}", geen woonfunctie. Wonen of verhuren als woning vraagt mogelijk een omgevingsvergunning voor ander gebruik.` });
+  }
+  if (a.status && !/in gebruik/i.test(a.status)) {
+    warnings.push({ code: 'bag_status', severity: 'waarschuwing', message: `Status volgens de BAG: "${a.status}". Controleer of het object bestaat en bewoonbaar is.` });
+  }
+  if (a.pandStatus && /sloop|niet gerealiseerd|ingetrokken/i.test(a.pandStatus)) {
+    warnings.push({ code: 'bag_pand_status', severity: 'blokkerend', message: `Pandstatus volgens de BAG: "${a.pandStatus}".` });
+  }
+  if (a.unitsInBuilding !== undefined && a.unitsInBuilding > 1) {
+    warnings.push({ code: 'bag_meerdere_adressen', severity: 'info', message: `Het pand heeft ${a.unitsInBuilding} adressen volgens de BAG: waarschijnlijk een appartement of gemengd pand. Vraag naar de VvE (bijdrage, reservefonds, onderhoudsplan).` });
+  }
+}
+
 /** Verhuurde woningen met label E, F of G moeten volgens het voorgestelde Bbl-besluit per 1-1-2029 minimaal label D hebben. */
 export function checkEnergyLabel(ctx: ParameterContext, p: ProjectInput, exitDate: string, warnings: Warning[]) {
   if (p.strategy !== 'buy_hold' || !p.energyLabel) return;
@@ -113,7 +160,7 @@ export function checkEnergyLabel(ctx: ParameterContext, p: ProjectInput, exitDat
  * Volledige analyse van een project. Puur: dezelfde invoer en parameterbibliotheek geven altijd hetzelfde resultaat.
  */
 export function analyze(input: ProjectInput, lib: ParameterLibrary, options: AnalyzeOptions = {}): AnalysisResult {
-  const p = input;
+  const p = normalizeInput(input);
   const ctx = lib.context(options);
   const warnings: Warning[] = [];
   const N = p.exit.holdingMonths;
@@ -306,6 +353,7 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
 
   checkLocalRules(ctx, p, warnings);
   checkRentRegulation(ctx, p, warnings);
+  checkBagAddress(p, warnings);
   checkEnergyLabel(ctx, p, exitDate, warnings);
 
   const metrics = computeMetrics(p, months, transferTax, principals, loanCosts, salePrice);
@@ -317,6 +365,7 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
     const be = bisect(g, 0, Math.max(p.purchasePrice, salePrice) * 3, 1);
     metrics.breakEvenSalePrice = be;
   }
+  if (metrics.perM2 && metrics.breakEvenSalePrice !== null) metrics.perM2.breakEvenSale = metrics.breakEvenSalePrice / p.livingAreaM2!;
 
   return {
     engineVersion: ENGINE_VERSION,
@@ -372,5 +421,16 @@ function computeMetrics(p: ProjectInput, months: MonthRow[], transferTax: number
     breakEvenSalePrice: null,
     salePrice,
     totalTax,
+    perM2:
+      p.livingAreaM2 && p.livingAreaM2 > 0
+        ? {
+            purchase: p.purchasePrice / p.livingAreaM2,
+            totalInvestment: totalInvestment / p.livingAreaM2,
+            investments: inv / p.livingAreaM2,
+            sale: salePrice / p.livingAreaM2,
+            breakEvenSale: null,
+            rentPerMonth: p.rent && p.strategy === 'buy_hold' ? p.rent.monthlyRent / p.livingAreaM2 : null,
+          }
+        : null,
   };
 }
