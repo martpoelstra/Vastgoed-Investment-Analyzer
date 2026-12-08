@@ -26,6 +26,11 @@ export function NeighbourhoodPanel({ location, livingAreaM2 }: { location: Locat
   const prev = prices[prices.length - 2];
   const change = last && prev ? last.value / prev.value - 1 : null;
 
+  const ix = location.priceIndex?.points ?? [];
+  const ixLast = ix[ix.length - 1];
+  const ixYearAgo = ixLast ? ix.find((x) => x.period === `${Number(ixLast.period.slice(0, 4)) - 1}${ixLast.period.slice(4)}`) : undefined;
+  const trend = ixLast && ixYearAgo ? `${ixLast.value / ixYearAgo.value - 1 >= 0 ? '+' : ''}${pct(ixLast.value / ixYearAgo.value - 1)} in een jaar (t/m ${ixLast.period.replace('KW0', ' kw. ')})` : null;
+
   if (!buurt && !parcel) return <p className="muted small">Geen buurtgegevens gevonden voor deze locatie.</p>;
 
   return (
@@ -35,6 +40,13 @@ export function NeighbourhoodPanel({ location, livingAreaM2 }: { location: Locat
           <div className="nbh-title">
             Buurt <strong>{buurt.name}</strong> <span className="muted small">({buurt.code}, gemeente {buurt.municipalityName})</span>
           </div>
+          {trend ? (
+            <div className="muted small">
+              Prijsontwikkeling {location.priceIndex!.regionName}: {trend} {tag('pbk')} · gebruikt om oudere verkoopprijzen van vergelijkbare woningen naar nu te brengen
+            </div>
+          ) : null}
+          <details className="nbh-details">
+            <summary>Achtergrond: buurtgemiddelden (niet gebruikt in de waardering)</summary>
           <table className="nbh-table">
             <tbody>
               <tr>
@@ -64,6 +76,11 @@ export function NeighbourhoodPanel({ location, livingAreaM2 }: { location: Locat
               </tr>
             </tbody>
           </table>
+            <p className="muted small nbh-note">
+              Gemiddelden over alle woningen in de buurt of gemeente: koop en huur, alle typen, groottes en staten. Ze zijn niet vergelijkbaar met deze woning en tellen daarom
+              niet mee. De waarde komt uit vergelijkbare woningen hieronder.
+            </p>
+          </details>
         </>
       ) : null}
       {parcel ? (
@@ -72,10 +89,6 @@ export function NeighbourhoodPanel({ location, livingAreaM2 }: { location: Locat
           {livingAreaM2 && parcel.sizeM2 && parcel.sizeM2 < livingAreaM2 ? ' · perceel kleiner dan woonoppervlak: waarschijnlijk een appartement of deel van een groter gebouw' : ''}
         </div>
       ) : null}
-      <p className="muted small nbh-note">
-        Dit zijn gemiddelden over alle woningen (koop en huur, alle typen en groottes). Ze zeggen iets over het prijsniveau van de buurt, niet over de waarde van
-        deze woning. De waardering per m² volgt in de volgende stap.
-      </p>
     </div>
   );
 }

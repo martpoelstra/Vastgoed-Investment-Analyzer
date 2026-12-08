@@ -4,7 +4,7 @@ import type { BagAddress } from './core.ts';
 
 export const PDOK_BASE = '/pdok/kadaster/bag/ogc/v2';
 
-export interface BagCandidate extends BagAddress {
+export interface BagCandidate extends Omit<BagAddress, 'retrievedOn'> {
   livingAreaM2: number | null;
   municipalityCode: string | null;
   /** Link naar het pand in de BAG-API. */

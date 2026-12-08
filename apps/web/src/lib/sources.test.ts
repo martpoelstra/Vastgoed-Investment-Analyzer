@@ -87,6 +87,11 @@ test('fetchLocation: een bron die faalt, wordt gemeld en de rest blijft staan', 
     if (u.includes('86165NED')) return ok({ value: [{ GemiddeldeWOZWaardeVanWoningen_39: 300 }] });
     if (u.includes('83625NED')) return ok({ value: [{ Perioden: '2024JJ00', GemiddeldeVerkoopprijs_1: 373411 }, { Perioden: '2025JJ00', GemiddeldeVerkoopprijs_1: 396626 }] });
     if (u.includes('brk-kadastrale-kaart')) return { ok: false, status: 503, json: async () => ({}) };
+    if (u.includes('gemeentegebied')) return ok({ features: [{ properties: { ligt_in_provincie_code: '20', ligt_in_provincie_naam: 'Groningen' }, geometry: null }] });
+    if (u.includes('85792NED')) {
+      assert.ok(u.includes("'PV20'") || u.includes('%27PV20%27'));
+      return ok({ value: [{ Perioden: '2026KW03', PrijsindexVerkoopprijzen_1: 170.9 }, { Perioden: '2026JJ00', PrijsindexVerkoopprijzen_1: 168 }, { Perioden: '2026KW02', PrijsindexVerkoopprijzen_1: 169.9 }] });
+    }
     throw new Error('onverwachte url ' + u);
   }) as typeof fetch;
   try {
@@ -97,7 +102,9 @@ test('fetchLocation: een bron die faalt, wordt gemeld en de rest blijft staan', 
     assert.equal(location.municipalityStats?.avgWoz, 300000);
     assert.equal(location.municipalityStats?.avgSalePrice.at(-1)?.value, 396626);
     assert.equal(location.parcel, undefined);
-    assert.deepEqual(location.sources.map((s) => s.id), ['buurt', 'kwb', 'kwb-gemeente', 'prijzen']);
+    assert.deepEqual(location.sources.map((s) => s.id), ['buurt', 'kwb', 'kwb-gemeente', 'prijzen', 'pbk']);
+    assert.deepEqual(location.province, { code: 'PV20', name: 'Groningen' });
+    assert.deepEqual(location.priceIndex?.points.map((p) => p.period), ['2026KW02', '2026KW03']);
     assert.ok(location.sources.every((s) => s.license && s.url && s.retrievedOn));
   } finally {
     globalThis.fetch = orig;

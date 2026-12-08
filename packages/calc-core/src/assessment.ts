@@ -4,6 +4,7 @@ import type { AnalysisResult, ProjectInput } from './types.ts';
 import type { ParameterLibrary } from './params.ts';
 import { analyze, normalizeInput, type AnalyzeOptions } from './analyze.ts';
 import { applyOverrides, maxPurchasePrice, profitOnCost, type PriceConstraints } from './scenarios.ts';
+import { describeBasis, valueProject, type GroupValuation, type ProjectValuation } from './valuation.ts';
 
 export type CheckStatus = 'goed' | 'let_op' | 'slecht' | 'onbekend' | 'info';
 
@@ -77,7 +78,11 @@ export interface Assessment {
     financeLimit: number | null;
     /** Bod als je niet verbouwt (alleen als er een verbouwing in het project zit). */
     withoutRenovation: BidVariant | null;
+    /** Hoogste koopsom binnen je marge onder de marktwaarde (vergelijkbare woningen in dezelfde staat). */
+    marketLimit: number | null;
   };
+  /** Waardering op basis van vergelijkbare woningen. */
+  valuation: ProjectValuation;
   checks: Check[];
   /** Null als er te weinig gegevens zijn om te rekenen. */
   result: AnalysisResult | null;
@@ -130,11 +135,13 @@ export function withoutRenovation(input: ProjectInput): { input: ProjectInput | 
 /** Volledige investeringstoets met eindoordeel en biedadvies. */
 export function assess(input: ProjectInput, lib: ParameterLibrary, profile: AssessmentProfile = {}, t: Thresholds = DEFAULT_THRESHOLDS, options: AnalyzeOptions = {}): Assessment {
   const p = normalizeInput(input);
+  const valuation = valueProject(p, options.asOf ?? new Date().toISOString().slice(0, 10));
   const missing = missingRequired(input);
   if (missing.length) {
     return {
       verdict: { level: 'onvolledig', title: 'Nog niet te beoordelen', text: `Vul eerst in: ${missing.join(', ')}. De app rekent niet met verzonnen waarden.` },
-      bid: { maxPrice: null, perM2: null, binding: null, constraints: {}, financeLimit: null, withoutRenovation: null },
+      bid: { maxPrice: null, perM2: null, binding: null, constraints: {}, financeLimit: null, withoutRenovation: null, marketLimit: null },
+      valuation,
       checks: [],
       result: null,
       missing,
@@ -147,21 +154,45 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
   const checks: Check[] = [];
   const add = (c: Check) => checks.push(c);
 
-  // 1. Aankoopprijs t.o.v. markt
-  if (area && p.market?.salePricePerM2) {
-    const ratio = m.perM2!.purchase / p.market.salePricePerM2;
+  // 1. Aankoopprijs t.o.v. markt: bij voorkeur vergelijkbare woningen in dezelfde staat, anders eigen invoer.
+  const buyVal = valuation.aankoop;
+  const marketPerM2 = buyVal.perM2?.median ?? p.market?.salePricePerM2 ?? null;
+  const marketBasis = buyVal.perM2 ? `Referentie: ${describeBasis(buyVal)}.` : 'Referentie: je eigen invoer van de marktprijs per m².';
+  if (area && marketPerM2) {
+    const ratio = m.perM2!.purchase / marketPerM2;
     add({
       id: 'prijs_markt', label: 'Aankoopprijs t.o.v. markt', critical: false,
-      status: band(ratio, t.priceVsMarket.good, t.priceVsMarket.warn, false),
+      status: buyVal.reliability === 'laag' && ratio > t.priceVsMarket.good ? 'let_op' : band(ratio, t.priceVsMarket.good, t.priceVsMarket.warn, false),
       value: `${eur(m.perM2!.purchase)}/m² = ${pct(ratio)} van markt`,
-      explanation: ratio <= t.priceVsMarket.good
-        ? 'Je koopt onder de marktprijs per m² in de buurt: dat is je eerste buffer.'
+      explanation: (ratio <= t.priceVsMarket.good
+        ? 'Je koopt onder de marktprijs per m² van vergelijkbare woningen: dat is je eerste buffer.'
         : ratio <= t.priceVsMarket.warn ? 'Je koopt rond de marktprijs: de winst moet uit huur of verbetering komen, niet uit de aankoop.'
-        : 'Je betaalt meer dan vergelijkbare woningen per m². Onderbouw waarom, of bied lager.',
+        : 'Je betaalt meer dan vergelijkbare woningen per m². Onderbouw waarom, of bied lager.') + ` ${marketBasis}${buyVal.perM2 && buyVal.reliability === 'laag' ? ' Betrouwbaarheid laag: vooral vraagprijzen.' : ''}`,
     });
   } else {
     add({ id: 'prijs_markt', label: 'Aankoopprijs t.o.v. markt', critical: false, status: 'onbekend', value: 'geen referentie',
-      explanation: area ? 'Vul de verkoopprijs per m² van vergelijkbare woningen in de buurt in. Een ontwikkelaar koopt bij voorkeur onder de markt.' : 'Vul de woonoppervlakte en een referentieprijs per m² in.' });
+      explanation: area
+        ? `Voeg vergelijkbare woningen toe in dezelfde staat als deze woning (minimaal ${valuation.criteria.minCount}). ${buyVal.notes.join(' ')}`.trim()
+        : 'Vul de woonoppervlakte in en voeg vergelijkbare woningen toe.' });
+  }
+
+  // 1b. Verkoopprijs onderbouwd met vergelijkbare woningen in de staat waarin je verkoopt.
+  const sellVal: GroupValuation = bh ? valuation.aankoop : valuation.verkoop;
+  if (sellVal.value && m.salePrice > 0) {
+    const v = sellVal.value;
+    const status = m.salePrice <= v.verwacht * 1.005 ? 'goed' : m.salePrice <= v.optimistisch ? 'let_op' : 'slecht';
+    add({
+      id: 'verkoop_onderbouwd', label: 'Verkoopprijs t.o.v. vergelijkbare woningen', critical: !bh, status,
+      value: `${eur(m.salePrice)} vs ${eur(v.voorzichtig)}–${eur(v.optimistisch)}`,
+      explanation: (status === 'goed'
+        ? 'Je verwachte verkoopprijs ligt niet boven de mediaan van vergelijkbare woningen. Dat is een onderbouwde aanname.'
+        : status === 'let_op' ? `Je rekent met een verkoopprijs boven de mediaan (${eur(v.verwacht)}). Dat kan, maar dan moet de woning bij de betere van de vergelijkbare horen.`
+        : `Je rekent met meer dan de duurste vergelijkbare woningen (${eur(v.optimistisch)}). Die verkoopprijs is niet onderbouwd.`)
+        + ` Basis: ${describeBasis(sellVal)}.${bh ? ' Bij kopen en verhuren vergelijkt de app met woningen in de huidige staat.' : ''}`,
+    });
+  } else if (!bh) {
+    add({ id: 'verkoop_onderbouwd', label: 'Verkoopprijs t.o.v. vergelijkbare woningen', critical: false, status: 'onbekend', value: 'niet onderbouwd',
+      explanation: `Voeg vergelijkbare woningen toe in de staat waarin je verkoopt (na de verbouwing). ${sellVal.notes.join(' ')}`.trim() });
   }
 
   // 2. Marge aankoop-verkoop (na alle kosten)
@@ -293,7 +324,8 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
   if (!p.energyLabel) gaps.push('energielabel');
   if (bh && p.rent?.wwsPoints === undefined) gaps.push('WWS-punten');
   for (const c of p.operatingCosts) if (!(c.annualAmount > 0)) gaps.push(`${c.name.toLowerCase()} (nu € 0)`);
-  if (!p.market?.salePricePerM2) gaps.push('marktprijs per m² in de buurt');
+  if (!marketPerM2) gaps.push('vergelijkbare woningen (aankoop)');
+  if (!bh && !valuation.verkoop.value) gaps.push('vergelijkbare woningen (verkoop na verbouwing)');
   add({ id: 'gegevens', label: 'Volledigheid van gegevens', critical: false, status: gaps.length === 0 ? 'goed' : gaps.length <= 2 ? 'let_op' : 'onbekend',
     value: gaps.length ? `${gaps.length} ontbreekt` : 'compleet',
     explanation: gaps.length ? 'Deze gegevens ontbreken of staan op nul; de uitkomst is daardoor minder betrouwbaar.' : 'Alle gegevens die de toets gebruikt zijn ingevuld.', items: gaps.length ? gaps : undefined });
@@ -328,7 +360,8 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
   } else if (variant.reason && variant.reason !== 'geen verbouwing in dit project') {
     withoutReno = { maxPrice: null, perM2: null, binding: null, unavailable: variant.reason };
   }
-  const bid = { maxPrice: mp.maxPrice, perM2: mp.maxPrice !== null && area ? mp.maxPrice / area : null, binding: mp.binding, constraints, financeLimit, withoutRenovation: withoutReno };
+  const marketLimit = buyVal.value ? Math.floor((buyVal.value.verwacht * t.priceVsMarket.good) / 1000) * 1000 : null;
+  const bid = { maxPrice: mp.maxPrice, perM2: mp.maxPrice !== null && area ? mp.maxPrice / area : null, binding: mp.binding, constraints, financeLimit, withoutRenovation: withoutReno, marketLimit };
 
   // --- Eindoordeel
   const bad = checks.filter((c) => c.status === 'slecht');
@@ -354,6 +387,9 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
   if (financeLimit !== null && bid.maxPrice !== null && financeLimit < Math.min(bid.maxPrice, price)) {
     verdict = { ...verdict, text: `${verdict.text} Let op: met deze lening haal je de bankeis (DSCR ${num(t.dscr.good)}) alleen tot een koopsom van ${eur(financeLimit)}. Daarboven moet je minder lenen en meer eigen geld inbrengen.` };
   }
+  if (marketLimit !== null && bid.maxPrice !== null && marketLimit < bid.maxPrice) {
+    verdict = { ...verdict, text: `${verdict.text} Je rendementseis laat een hoger bod toe dan de markt: vergelijkbare woningen in dezelfde staat zijn rond ${eur(buyVal.value!.verwacht)} waard. Wil je onder de markt kopen (${pct(t.priceVsMarket.good)}), bied dan niet meer dan ${eur(marketLimit)}. De bank taxeert op marktwaarde.` };
+  }
   void bad;
-  return { verdict, bid, checks, result: r, missing: [] };
+  return { verdict, bid, checks, result: r, missing: [], valuation };
 }

@@ -7,7 +7,10 @@ export const ENGINE_VERSION = '0.2.0';
 
 const eur = (x: number) => 'EUR ' + x.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export interface AnalyzeOptions extends LookupOptions {}
+export interface AnalyzeOptions extends LookupOptions {
+  /** Peildatum voor de waardering met vergelijkbare woningen (ISO); standaard vandaag. */
+  asOf?: string;
+}
 
 /**
  * Zet invoer per m² om naar totaalbedragen en maakt de posten voor verbouwing per m² en onvoorzien.

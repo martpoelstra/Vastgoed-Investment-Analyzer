@@ -65,7 +65,24 @@ export function Advice({ a }: { a: Assessment }) {
               <em>zonder verbouwing: {a.bid.withoutRenovation.maxPrice !== null ? euro(a.bid.withoutRenovation.maxPrice) : a.bid.withoutRenovation.unavailable ?? 'niet haalbaar'}</em>
             ) : null}
             {a.bid.financeLimit !== null && a.bid.maxPrice !== null && a.bid.financeLimit < a.bid.maxPrice ? <em>bankeis tot {euro(a.bid.financeLimit)}</em> : null}
+            {a.bid.marketLimit !== null && a.bid.maxPrice !== null && a.bid.marketLimit < a.bid.maxPrice ? <em>onder de markt tot {euro(a.bid.marketLimit)}</em> : null}
           </div>
+          {a.valuation.aankoop.value ? (
+            <div>
+              <span>Marktwaarde nu</span>
+              <strong>{euro(a.valuation.aankoop.value.verwacht)}</strong>
+              <em>{euro(a.valuation.aankoop.value.voorzichtig)} – {euro(a.valuation.aankoop.value.optimistisch)}</em>
+              <em>{a.valuation.aankoop.used} vergelijkbare woningen</em>
+            </div>
+          ) : null}
+          {!bh && a.valuation.verkoop.value ? (
+            <div>
+              <span>Waarde na verbouwing</span>
+              <strong>{euro(a.valuation.verkoop.value.verwacht)}</strong>
+              <em>{euro(a.valuation.verkoop.value.voorzichtig)} – {euro(a.valuation.verkoop.value.optimistisch)}</em>
+              <em>{a.valuation.verkoop.used} vergelijkbare woningen</em>
+            </div>
+          ) : null}
           <div>
             <span>Eigen vermogen</span>
             <strong>{euro(m.requiredEquity)}</strong>
