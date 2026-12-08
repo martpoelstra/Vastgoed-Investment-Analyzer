@@ -240,7 +240,7 @@ function ProjectPage({ project, store, includeProposals, profile, onSaved }: { p
         </div>
         <div className="sticky">
           {assessment && 'ok' in assessment ? <Advice a={assessment.ok} /> : assessment ? <div className="warn warn-blokkerend">Berekening niet mogelijk: {assessment.error}</div> : null}
-          {calcInput ? (
+          {calcInput && assessment && 'ok' in assessment && assessment.ok.result ? (
             <details className="more">
               <summary>Alle cijfers: kasstromen, scenario's, gevoeligheid, rekenrapport</summary>
               <Results input={calcInput} includeProposals={includeProposals} />

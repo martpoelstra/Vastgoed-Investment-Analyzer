@@ -162,3 +162,14 @@ details.more > summary { cursor: pointer; color: var(--accent); padding: 8px 0; 
 .lookup-choices { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; align-items: flex-start; }
 .lookup-choices .choice { text-align: left; }
 .lookup-result { margin-top: 10px; display: flex; flex-direction: column; gap: 3px; }
+
+.verdict-onvolledig { border-left-color: #8a8a8a; background: var(--surface-2); }
+.verdict-badge-onvolledig { background: var(--surface-2); color: var(--text-2); }
+.verdict-onvolledig ul { margin: 0 0 8px; padding-left: 18px; }
+.nbh { margin-top: 10px; padding-top: 10px; border-top: 1px solid #c8daf3; display: flex; flex-direction: column; gap: 6px; }
+.nbh-title { font-size: 14px; }
+.nbh-table { border-collapse: collapse; font-size: 13px; }
+.nbh-table th { text-align: left; font-weight: normal; color: var(--muted, #555); padding: 3px 12px 3px 0; vertical-align: top; }
+.nbh-table td { padding: 3px 12px 3px 0; vertical-align: top; }
+.src-tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 9px; background: #fff; border: 1px solid #c8daf3; color: #345; white-space: nowrap; cursor: help; }
+.nbh-note { margin: 2px 0 0; }

@@ -20,6 +20,7 @@ export function normalizeInput(input: ProjectInput): ProjectInput {
     if (p.purchasePricePerM2 !== undefined) p.purchasePrice = p.purchasePricePerM2 * area;
     if (p.rent?.rentPerM2PerMonth !== undefined) p.rent.monthlyRent = p.rent.rentPerM2PerMonth * area;
     if (p.exit.salePricePerM2 !== undefined) p.exit.salePrice = p.exit.salePricePerM2 * area;
+    if (p.exit.salePriceWithoutRenovationPerM2 !== undefined) p.exit.salePriceWithoutRenovation = p.exit.salePriceWithoutRenovationPerM2 * area;
     if (p.investmentPerM2) p.investments = [...p.investments, { name: 'Verbouwing (per m²)', amount: p.investmentPerM2 * area, month: 1, taxTreatment: 'activeren', quality: 'geschat' }];
   }
   if (p.investmentContingencyPct && p.investmentContingencyPct > 0) {
@@ -29,7 +30,19 @@ export function normalizeInput(input: ProjectInput): ProjectInput {
       p.investments = [...p.investments, { name: 'Onvoorzien', amount: base * p.investmentContingencyPct, month, taxTreatment: 'activeren', quality: 'geschat' }];
     }
   }
+  // Kosten die meebewegen met de koopsom
+  p.acquisitionCosts = p.acquisitionCosts.map((c) => {
+    if (!c.pctOfPurchase) return c;
+    const { pctOfPurchase, ...rest } = c;
+    return { ...rest, amount: rest.amount + pctOfPurchase * p.purchasePrice };
+  });
+  p.operatingCosts = p.operatingCosts.map((c) => {
+    if (!c.pctOfPurchase) return c;
+    const { pctOfPurchase, ...rest } = c;
+    return { ...rest, annualAmount: rest.annualAmount + pctOfPurchase * p.purchasePrice };
+  });
   delete p.purchasePricePerM2;
+  delete p.exit.salePriceWithoutRenovationPerM2;
   delete p.investmentPerM2;
   delete p.investmentContingencyPct;
   if (p.rent) delete p.rent.rentPerM2PerMonth;
@@ -62,12 +75,33 @@ export function salePriceOf(input: ProjectInput): number {
   return (marketValueOf(p) * Math.pow(1 + g, p.exit.holdingMonths / 12) + (p.investmentValueUplift ?? 0)) * f;
 }
 
-function rentAt(p: ProjectInput, m: number): number {
+function rentAt(p: ProjectInput, m: number, increase = p.rent?.annualIncrease ?? 0): number {
   if (!p.rent || p.strategy !== 'buy_hold') return 0;
   const start = p.rent.startMonth ?? 1;
   if (m < start) return 0;
   const idx = Math.floor((m - start) / 12);
-  return p.rent.monthlyRent * Math.pow(1 + (p.rent.annualIncrease ?? 0), idx);
+  return p.rent.monthlyRent * Math.pow(1 + increase, idx);
+}
+
+/**
+ * Wettelijk maximum voor de jaarlijkse huurverhoging, naar segment (WWS-punten of huurhoogte).
+ * Sociale huur heeft nog geen parameter: dan geen begrenzing, wel een melding.
+ */
+export function rentIncreaseCap(ctx: ParameterContext, p: ProjectInput): { cap: number | null; segment: string } {
+  if (!p.rent || p.strategy !== 'buy_hold') return { cap: null, segment: 'n.v.t.' };
+  const date = addMonths(p.deliveryDate, p.rent.startMonth ?? 1);
+  const pts = p.rent.wwsPoints;
+  const vrij = () => ctx.num('huur.max_verhoging_vrije_sector', date);
+  const midden = () => ctx.num('huur.max_verhoging_middenhuur', date);
+  if (pts !== undefined) {
+    if (pts <= 143) return { cap: null, segment: 'sociaal' };
+    if (pts <= 186) return { cap: midden(), segment: 'middenhuur' };
+    return { cap: vrij(), segment: 'vrije sector' };
+  }
+  // Punten onbekend: huur boven de liberalisatiegrens is vrije sector; anders het laagste van beide maxima (voorzichtig).
+  const max186 = ctx.num('wws.zelfstandig.max_huur_186_punten', date);
+  if (p.rent.monthlyRent > max186) return { cap: vrij(), segment: 'vrije sector' };
+  return { cap: Math.min(vrij(), midden()), segment: 'onbekend' };
 }
 
 function opexAt(p: ProjectInput, m: number): number {
@@ -172,6 +206,15 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
   const principals = p.loans.map((_, i) => loanPrincipal(p, i));
   const loanCosts = p.loans.reduce((s, l) => s + (l.costs ?? 0), 0);
   const schedules: LoanMonth[][] = p.loans.map((l, i) => loanSchedule(principals[i], l, N));
+  const { cap, segment } = rentIncreaseCap(ctx, p);
+  const wanted = p.rent?.annualIncrease ?? 0;
+  const increase = cap !== null ? Math.min(wanted, cap) : wanted;
+  if (cap !== null && wanted > cap) {
+    warnings.push({ code: 'huurstijging_begrensd', severity: 'info', message: `Huurstijging begrensd op het wettelijke maximum van ${(cap * 100).toLocaleString('nl-NL')}% per jaar (${segment}); ingevoerd was ${(wanted * 100).toLocaleString('nl-NL')}%.` });
+  }
+  if (segment === 'sociaal' && wanted > 0) {
+    warnings.push({ code: 'huurstijging_sociaal', severity: 'info', message: 'Sociale huur: de maximale huurverhoging staat nog niet in de parameterbibliotheek; controleer de ingevoerde huurstijging.' });
+  }
 
   // --- Maandkasstromen voor belasting
   const months: MonthRow[] = [];
@@ -180,7 +223,7 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
   const vacancyRate = p.rent?.vacancyRate ?? 0;
 
   for (let m = 0; m <= N; m++) {
-    const rent = rentAt(p, m);
+    const rent = rentAt(p, m, increase);
     const vacancy = rent * vacancyRate;
     const opex = opexAt(p, m);
     let interest = 0;
@@ -244,10 +287,10 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
       let mIdx = 0;
       for (let m = 0; m <= N; m++) if (months[m].date < peildatum) mIdx = m;
       const woz = p.wozValue * Math.pow(1 + growth, y - firstYear);
-      const rentedAtPeildatum = months[mIdx].rent > 0 || rentAt(p, mIdx + 1) > 0;
+      const rentedAtPeildatum = months[mIdx].rent > 0 || rentAt(p, mIdx + 1, increase) > 0;
       let ratio = 1;
       if (rentedAtPeildatum && !p.rent?.relatedPartyBelowMarket) {
-        const annualRent = rentAt(p, mIdx + 1) * 12;
+        const annualRent = rentAt(p, mIdx + 1, increase) * 12;
         ratio = leegwaarderatio(table, annualRent, woz);
       }
       const propertyValue = woz * ratio;

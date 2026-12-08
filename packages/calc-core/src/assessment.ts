@@ -61,11 +61,28 @@ export interface AssessmentProfile {
   targetIrr?: number | null;
 }
 
+export interface BidVariant {
+  maxPrice: number | null;
+  perM2: number | null;
+  binding: string | null;
+  /** Reden als deze variant niet te berekenen is. */
+  unavailable?: string;
+}
+
 export interface Assessment {
-  verdict: { level: 'interessant' | 'voorwaardelijk' | 'niet_doen'; title: string; text: string };
-  bid: { maxPrice: number | null; perM2: number | null; binding: string | null; constraints: PriceConstraints };
+  verdict: { level: 'interessant' | 'voorwaardelijk' | 'niet_doen' | 'onvolledig'; title: string; text: string };
+  bid: BidVariant & {
+    constraints: PriceConstraints;
+    /** Hoogste koopsom waarbij de bankeis (DSCR) nog gehaald wordt; los van je rendementseis. */
+    financeLimit: number | null;
+    /** Bod als je niet verbouwt (alleen als er een verbouwing in het project zit). */
+    withoutRenovation: BidVariant | null;
+  };
   checks: Check[];
-  result: AnalysisResult;
+  /** Null als er te weinig gegevens zijn om te rekenen. */
+  result: AnalysisResult | null;
+  /** Velden die nog ingevuld moeten worden om te kunnen rekenen. */
+  missing: string[];
 }
 
 const eur = (x: number) => '€ ' + Math.round(x).toLocaleString('nl-NL');
@@ -75,7 +92,7 @@ const num = (x: number) => x.toLocaleString('nl-NL', { minimumFractionDigits: 2,
 const BINDING_LABEL: Record<string, string> = {
   eigen_vermogen: 'je beschikbare eigen vermogen',
   maandcashflow: 'je minimale maandcashflow',
-  dscr: 'een DSCR van minimaal 1,25',
+  dscr: 'de bankeis (DSCR van minimaal 1,25)',
   doelrendement: 'je doelrendement',
   winst_op_kosten: 'een winst op kosten van minimaal 15%',
 };
@@ -85,9 +102,44 @@ function band(value: number, good: number, warn: number, higherIsBetter = true):
   return value <= good ? 'goed' : value <= warn ? 'let_op' : 'slecht';
 }
 
+/** Welke gegevens ontbreken om überhaupt te kunnen rekenen. */
+export function missingRequired(input: ProjectInput): string[] {
+  const p = normalizeInput(input);
+  const out: string[] = [];
+  if (!(p.purchasePrice > 0)) out.push('koopsom (of koopsom per m² met oppervlakte)');
+  if (!(p.wozValue > 0)) out.push('WOZ-waarde (WOZ-waardeloket)');
+  if (p.strategy === 'buy_hold' && !(p.rent && p.rent.monthlyRent > 0)) out.push('huur per maand');
+  if (p.strategy === 'buy_renovate_sell' && !(p.exit.salePrice && p.exit.salePrice > 0)) out.push('verkoopprijs (of verkoopprijs per m² met oppervlakte)');
+  return out;
+}
+
+/** Project zonder verbouwing: investeringen weg, verkoop zonder verbouwing (als die bekend is). */
+export function withoutRenovation(input: ProjectInput): { input: ProjectInput | null; reason?: string } {
+  const p = normalizeInput(input);
+  if (p.investments.reduce((s, c) => s + c.amount, 0) <= 0) return { input: null, reason: 'geen verbouwing in dit project' };
+  const q: ProjectInput = structuredClone(p);
+  q.investments = [];
+  q.investmentValueUplift = 0;
+  if (p.strategy === 'buy_renovate_sell') {
+    if (!p.exit.salePriceWithoutRenovation) return { input: null, reason: 'vul de verkoopwaarde zonder verbouwing in' };
+    q.exit = { ...q.exit, salePrice: p.exit.salePriceWithoutRenovation };
+  }
+  return { input: q };
+}
+
 /** Volledige investeringstoets met eindoordeel en biedadvies. */
 export function assess(input: ProjectInput, lib: ParameterLibrary, profile: AssessmentProfile = {}, t: Thresholds = DEFAULT_THRESHOLDS, options: AnalyzeOptions = {}): Assessment {
   const p = normalizeInput(input);
+  const missing = missingRequired(input);
+  if (missing.length) {
+    return {
+      verdict: { level: 'onvolledig', title: 'Nog niet te beoordelen', text: `Vul eerst in: ${missing.join(', ')}. De app rekent niet met verzonnen waarden.` },
+      bid: { maxPrice: null, perM2: null, binding: null, constraints: {}, financeLimit: null, withoutRenovation: null },
+      checks: [],
+      result: null,
+      missing,
+    };
+  }
   const r = analyze(input, lib, options);
   const m = r.metrics;
   const bh = p.strategy === 'buy_hold';
@@ -234,6 +286,18 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
   const box2 = r.warnings.find((w) => w.code === 'bv_latente_box2');
   if (row || box2) add({ id: 'fiscaal', label: 'Fiscaal risico', critical: false, status: 'info', value: row ? 'mogelijk box 1' : 'box 2 bij uitkering', explanation: (row ?? box2)!.message });
 
+  // 17a. Volledigheid: wat is geschat of ontbreekt nog
+  const gaps: string[] = [];
+  if (!area) gaps.push('woonoppervlakte');
+  if (p.buildYear === undefined) gaps.push('bouwjaar');
+  if (!p.energyLabel) gaps.push('energielabel');
+  if (bh && p.rent?.wwsPoints === undefined) gaps.push('WWS-punten');
+  for (const c of p.operatingCosts) if (!(c.annualAmount > 0)) gaps.push(`${c.name.toLowerCase()} (nu € 0)`);
+  if (!p.market?.salePricePerM2) gaps.push('marktprijs per m² in de buurt');
+  add({ id: 'gegevens', label: 'Volledigheid van gegevens', critical: false, status: gaps.length === 0 ? 'goed' : gaps.length <= 2 ? 'let_op' : 'onbekend',
+    value: gaps.length ? `${gaps.length} ontbreekt` : 'compleet',
+    explanation: gaps.length ? 'Deze gegevens ontbreken of staan op nul; de uitkomst is daardoor minder betrouwbaar.' : 'Alle gegevens die de toets gebruikt zijn ingevuld.', items: gaps.length ? gaps : undefined });
+
   // 17. Onderzoek voor bod
   const items = ['Bouwkundige keuring (dak, gevel, installaties, vocht)', 'Funderingsonderzoek of -historie'];
   if (p.buildYear !== undefined && p.buildYear < 1994) items.push(`Asbestinventarisatie (bouwjaar ${p.buildYear}, vóór 1994)`);
@@ -245,18 +309,26 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
   if (bh) items.push('Huurprijscheck: WWS-punten en maximale huur');
   add({ id: 'onderzoek', label: 'Onderzoek vóór bod', critical: false, status: 'info', value: `${items.length} punten`, explanation: 'Laat dit uitzoeken voordat je een bod doet, of neem een voorbehoud op in de koopovereenkomst.', items });
 
-  // --- Biedadvies
+  // --- Biedadvies: je eigen eisen (rendement, cashflow, eigen vermogen) bepalen het bod; de bankeis staat apart.
   const constraints: PriceConstraints = {};
   if (eq !== null) constraints.maxEquity = eq - (m.requiredEquityInclBuffer - m.requiredEquity);
   if (bh) {
-    constraints.minMonthlyCashflow = profile.minMonthlyCashflow ?? 0;
-    constraints.minDscr = t.dscr.good;
     if (target !== null) constraints.targetIrr = target;
+    constraints.minMonthlyCashflow = profile.minMonthlyCashflow ?? 0;
   } else {
     constraints.minProfitOnCost = t.profitOnCost.good;
   }
   const mp = maxPurchasePrice(input, lib, constraints, options);
-  const bid = { maxPrice: mp.maxPrice, perM2: mp.maxPrice !== null && area ? mp.maxPrice / area : null, binding: mp.binding, constraints };
+  const financeLimit = bh && m.dscr !== null ? maxPurchasePrice(input, lib, { minDscr: t.dscr.good }, options).maxPrice : null;
+  const variant = withoutRenovation(input);
+  let withoutReno: BidVariant | null = null;
+  if (variant.input) {
+    const v = maxPurchasePrice(variant.input, lib, constraints, options);
+    withoutReno = { maxPrice: v.maxPrice, perM2: v.maxPrice !== null && area ? v.maxPrice / area : null, binding: v.binding };
+  } else if (variant.reason && variant.reason !== 'geen verbouwing in dit project') {
+    withoutReno = { maxPrice: null, perM2: null, binding: null, unavailable: variant.reason };
+  }
+  const bid = { maxPrice: mp.maxPrice, perM2: mp.maxPrice !== null && area ? mp.maxPrice / area : null, binding: mp.binding, constraints, financeLimit, withoutRenovation: withoutReno };
 
   // --- Eindoordeel
   const bad = checks.filter((c) => c.status === 'slecht');
@@ -279,6 +351,9 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
   } else {
     verdict = { level: 'interessant', title: 'Interessant om verder te onderzoeken', text: `De cijfers kloppen tegen de vraagprijs van ${eur(price)}; je kunt tot ${bidLine} bieden binnen je eisen.${warn.length ? ` Aandachtspunten: ${warn.map((c) => c.label.toLowerCase()).join(', ')}.` : ''} Volgende stap: het onderzoek vóór bod.` };
   }
+  if (financeLimit !== null && bid.maxPrice !== null && financeLimit < Math.min(bid.maxPrice, price)) {
+    verdict = { ...verdict, text: `${verdict.text} Let op: met deze lening haal je de bankeis (DSCR ${num(t.dscr.good)}) alleen tot een koopsom van ${eur(financeLimit)}. Daarboven moet je minder lenen en meer eigen geld inbrengen.` };
+  }
   void bad;
-  return { verdict, bid, checks, result: r };
+  return { verdict, bid, checks, result: r, missing: [] };
 }
