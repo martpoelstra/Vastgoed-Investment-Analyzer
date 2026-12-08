@@ -2,6 +2,7 @@ import type { AnalysisResult, MonthRow, ProjectInput, Warning, YearRow, Metrics 
 import { ParameterLibrary, type LookupOptions, type ParameterContext } from './params.ts';
 import { addMonths, irrMonthly, loanSchedule, npvMonthly, bisect, type LoanMonth } from './finance.ts';
 import { box2, box3ForfaitTax, leegwaarderatio, vpb } from './taxes.ts';
+import { refundMonth, splitVat, vatRegime } from './vat.ts';
 
 export const ENGINE_VERSION = '0.2.0';
 
@@ -24,13 +25,31 @@ export function normalizeInput(input: ProjectInput): ProjectInput {
     if (p.rent?.rentPerM2PerMonth !== undefined) p.rent.monthlyRent = p.rent.rentPerM2PerMonth * area;
     if (p.exit.salePricePerM2 !== undefined) p.exit.salePrice = p.exit.salePricePerM2 * area;
     if (p.exit.salePriceWithoutRenovationPerM2 !== undefined) p.exit.salePriceWithoutRenovation = p.exit.salePriceWithoutRenovationPerM2 * area;
-    if (p.investmentPerM2) p.investments = [...p.investments, { name: 'Verbouwing (per m²)', amount: p.investmentPerM2 * area, month: 1, taxTreatment: 'activeren', quality: 'geschat' }];
+    if (p.investmentPerM2) {
+      p.investments = [...p.investments, {
+        name: 'Verbouwing (per m²)', amount: p.investmentPerM2 * area, month: 1, taxTreatment: 'activeren', quality: 'geschat',
+        ...(p.investmentVat ? { vatRate: p.investmentVat.rate, exclVat: p.investmentVat.exclVat } : {}),
+      }];
+    }
   }
   if (p.investmentContingencyPct && p.investmentContingencyPct > 0) {
-    const base = p.investments.filter((c) => !/onvoorzien/i.test(c.name)).reduce((s, c) => s + c.amount, 0);
-    if (base > 0) {
-      const month = Math.min(...p.investments.map((c) => c.month ?? 0));
-      p.investments = [...p.investments, { name: 'Onvoorzien', amount: base * p.investmentContingencyPct, month, taxTreatment: 'activeren', quality: 'geschat' }];
+    // Onvoorzien per btw-groep, zodat de btw-uitsplitsing klopt.
+    const base = p.investments.filter((c) => !/onvoorzien/i.test(c.name));
+    const groups = new Map<string, { amount: number; vatRate?: number; exclVat?: boolean }>();
+    for (const c of base) {
+      const key = `${c.vatRate ?? ''}|${c.vatRate ? !!c.exclVat : ''}`;
+      const g = groups.get(key) ?? { amount: 0, vatRate: c.vatRate, exclVat: c.vatRate ? !!c.exclVat : undefined };
+      g.amount += c.amount;
+      groups.set(key, g);
+    }
+    const month = Math.min(...p.investments.map((c) => c.month ?? 0));
+    const multi = groups.size > 1;
+    for (const g of groups.values()) {
+      if (g.amount <= 0) continue;
+      p.investments = [...p.investments, {
+        name: multi && g.vatRate ? `Onvoorzien (${Math.round(g.vatRate * 100)}% btw)` : 'Onvoorzien', amount: g.amount * p.investmentContingencyPct, month, taxTreatment: 'activeren', quality: 'geschat',
+        ...(g.vatRate !== undefined ? { vatRate: g.vatRate, exclVat: g.exclVat } : {}),
+      }];
     }
   }
   // Kosten die meebewegen met de koopsom
@@ -48,6 +67,7 @@ export function normalizeInput(input: ProjectInput): ProjectInput {
   delete p.exit.salePriceWithoutRenovationPerM2;
   delete p.investmentPerM2;
   delete p.investmentContingencyPct;
+  delete p.investmentVat;
   if (p.rent) delete p.rent.rentPerM2PerMonth;
   delete p.exit.salePricePerM2;
   return p;
@@ -107,10 +127,17 @@ export function rentIncreaseCap(ctx: ParameterContext, p: ProjectInput): { cap: 
   return { cap: Math.min(vrij(), midden()), segment: 'onbekend' };
 }
 
-function opexAt(p: ProjectInput, m: number): number {
+/** Kostprijs van een post: zonder btw als die aftrekbaar is, anders inclusief btw. */
+export function costOf(amount: number, c: { vatRate?: number; exclVat?: boolean }, deductible: boolean): number {
+  const s = splitVat(amount, c.vatRate, c.exclVat);
+  return deductible ? s.net : s.gross;
+}
+
+function opexAt(p: ProjectInput, m: number, deductible = vatRegime(p).deductible): number {
   if (m < 1) return 0;
   const idx = Math.floor((m - 1) / 12);
-  let total = p.operatingCosts.reduce((s, c) => s + (c.annualAmount * Math.pow(1 + (c.indexation ?? 0), idx)) / 12, 0);
+  // Bij aftrekbare btw rekenen we exploitatiekosten exclusief btw; de kwartaalverrekening laten we hier buiten beschouwing.
+  let total = p.operatingCosts.reduce((s, c) => s + (costOf(c.annualAmount, c, deductible) * Math.pow(1 + (c.indexation ?? 0), idx)) / 12, 0);
   if (p.structure === 'bv') total += (p.tax.bvAnnualCosts ?? 0) / 12;
   return total;
 }
@@ -219,16 +246,51 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
     warnings.push({ code: 'huurstijging_sociaal', severity: 'info', message: 'Sociale huur: de maximale huurverhoging staat nog niet in de parameterbibliotheek; controleer de ingevoerde huurstijging.' });
   }
 
+  // --- Btw
+  const regime = vatRegime(p);
+  const ded = regime.deductible;
+  const vatGeneral = ctx.get('btw.tarief_algemeen', p.deliveryDate) as number;
+  const vatReduced = ctx.get('btw.tarief_verlaagd', p.deliveryDate) as number;
+  const allCostItems = [...p.acquisitionCosts, ...p.investments, ...p.operatingCosts];
+  const odd = allCostItems.filter((c) => c.vatRate !== undefined && c.vatRate !== 0 && Math.abs(c.vatRate - vatGeneral) > 1e-9 && Math.abs(c.vatRate - vatReduced) > 1e-9);
+  if (odd.length) warnings.push({ code: 'btw_tarief_onbekend', severity: 'waarschuwing', message: `Onbekend btw-tarief bij: ${odd.map((c) => c.name).join(', ')}. Geldende tarieven: ${vatGeneral * 100}% en ${vatReduced * 100}%.` });
+  if (allCostItems.some((c) => c.vatRate !== undefined && Math.abs(c.vatRate - vatReduced) < 1e-9)) {
+    const young = p.buildYear !== undefined && Number(p.deliveryDate.slice(0, 4)) - p.buildYear < 2;
+    if (p.propertyKind !== 'woning' || young) {
+      warnings.push({ code: 'btw_9_niet_van_toepassing', severity: 'waarschuwing', message: 'Het 9%-tarief voor schilderen, stukadoren, behangen en isoleren geldt alleen voor woningen die ouder zijn dan 2 jaar. Controleer de offerte.' });
+    } else {
+      warnings.push({ code: 'btw_9_controle', severity: 'info', message: '9% btw geldt bij woningen ouder dan 2 jaar alleen voor schilderen, stukadoren, behangen en de arbeid van isoleren. Isolatiemateriaal, sloop, keuken, badkamer en installaties vallen onder 21%.' });
+    }
+  }
+  if (regime.taxedSale) {
+    warnings.push({ code: 'btw_nieuwbouw_toetsen', severity: 'waarschuwing', message: 'Je rekent met een btw-belaste verkoop omdat de verbouwing fiscaal nieuwbouw zou opleveren. De Hoge Raad neemt dat zelden aan; laat het vooraf toetsen door een belastingadviseur. Sinds 2026 kan de aftrek bovendien worden herzien als het gebruik later verandert.' });
+    if (p.structure === 'prive') warnings.push({ code: 'btw_ondernemer_prive', severity: 'waarschuwing', message: 'Bij een btw-belaste verkoop ben je ook privé btw-ondernemer: je moet je aanmelden bij de Belastingdienst en aangifte doen.' });
+  }
+  if (ded) warnings.push({ code: 'btw_voorschieten', severity: 'info', message: `De btw op kosten schiet je voor; de rekenkern gaat ervan uit dat je die ${regime.refundLagMonths} maanden na het kwartaal terugkrijgt.` });
+  const costItemsAt = (items: typeof p.acquisitionCosts, m: number) => items.filter((c) => (c.month ?? 0) === m);
+  const refunds = new Map<number, number>();
+  if (ded) {
+    for (const c of [...p.acquisitionCosts, ...p.investments]) {
+      const v = splitVat(c.amount, c.vatRate, c.exclVat).vat;
+      if (v <= 0) continue;
+      const rm = Math.min(N, refundMonth(p.deliveryDate, c.month ?? 0, regime.refundLagMonths));
+      refunds.set(rm, (refunds.get(rm) ?? 0) + v);
+    }
+  }
+
   // --- Maandkasstromen voor belasting
   const months: MonthRow[] = [];
   const salePrice = salePriceOf(p);
+  const saleVat = regime.taxedSale ? (p.exit.salePriceInclVat === false ? salePrice * vatGeneral : salePrice - salePrice / (1 + vatGeneral)) : 0;
+  const saleReceived = regime.taxedSale && p.exit.salePriceInclVat === false ? salePrice + saleVat : salePrice;
+  const saleNet = saleReceived - saleVat;
   const saleCosts = salePrice * (p.exit.saleCostsPct ?? 0) + (p.exit.saleCostsFixed ?? 0);
   const vacancyRate = p.rent?.vacancyRate ?? 0;
 
   for (let m = 0; m <= N; m++) {
     const rent = rentAt(p, m, increase);
     const vacancy = rent * vacancyRate;
-    const opex = opexAt(p, m);
+    const opex = opexAt(p, m, ded);
     let interest = 0;
     let principalRepaid = 0;
     let balance = 0;
@@ -239,12 +301,15 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
         balance += schedules[i][m - 1].balanceAfter;
       } else balance += principals[i];
     }
-    const acqItems = p.acquisitionCosts.filter((c) => (c.month ?? 0) === m).reduce((s, c) => s + c.amount, 0);
+    // Betaald wordt altijd inclusief btw; aftrekbare btw komt later terug (vatRefund).
+    const acqItems = costItemsAt(p.acquisitionCosts, m).reduce((s, c) => s + splitVat(c.amount, c.vatRate, c.exclVat).gross, 0);
     const acquisition = m === 0 ? p.purchasePrice + transferTax + loanCosts + acqItems : acqItems;
-    const investments = p.investments.filter((c) => (c.month ?? 0) === m).reduce((s, c) => s + c.amount, 0);
+    const investments = costItemsAt(p.investments, m).reduce((s, c) => s + splitVat(c.amount, c.vatRate, c.exclVat).gross, 0);
     const loanDrawdown = m === 0 ? principals.reduce((a, b) => a + b, 0) : 0;
-    const sale = m === N ? salePrice - saleCosts - balance : 0;
-    const equityCashflow = rent - vacancy - opex - interest - principalRepaid - acquisition - investments + loanDrawdown + sale;
+    const vatRefund = refunds.get(m) ?? 0;
+    const vatOnSale = m === N ? saleVat : 0;
+    const sale = m === N ? saleReceived - saleCosts - balance : 0;
+    const equityCashflow = rent - vacancy - opex - interest - principalRepaid - acquisition - investments + loanDrawdown + vatRefund + sale - vatOnSale;
     months.push({
       month: m,
       date: addMonths(p.deliveryDate, m),
@@ -259,6 +324,8 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
       loanDrawdown,
       tax: 0,
       sale,
+      vatRefund,
+      vatOnSale,
       equityCashflow,
     });
   }
@@ -328,21 +395,21 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
     const capitalised =
       p.purchasePrice +
       transferTax +
-      p.acquisitionCosts.filter((c) => c.taxTreatment === 'activeren' || c.taxTreatment === 'afschrijven').reduce((s, c) => s + c.amount, 0) +
-      p.investments.filter((c) => c.taxTreatment === 'activeren' || c.taxTreatment === 'afschrijven').reduce((s, c) => s + c.amount, 0);
+      p.acquisitionCosts.filter((c) => c.taxTreatment === 'activeren' || c.taxTreatment === 'afschrijven').reduce((s, c) => s + costOf(c.amount, c, ded), 0) +
+      p.investments.filter((c) => c.taxTreatment === 'activeren' || c.taxTreatment === 'afschrijven').reduce((s, c) => s + costOf(c.amount, c, ded), 0);
     const loanCostPerMonth = p.loans.map((l, i) => ({ total: l.costs ?? 0, perMonth: (l.costs ?? 0) / l.termMonths, idx: i }));
     let carryLoss = 0;
     for (let y = firstYear; y <= lastYear; y++) {
       const rows = months.filter((r) => Number(r.date.slice(0, 4)) === y);
       let profit = rows.reduce((s, r) => s + r.rent - r.vacancy - r.operatingCosts - r.interest, 0);
-      profit -= p.acquisitionCosts.filter((c) => c.taxTreatment === 'direct_aftrekbaar' && rows.some((r) => r.month === (c.month ?? 0))).reduce((s, c) => s + c.amount, 0);
-      profit -= p.investments.filter((c) => c.taxTreatment === 'direct_aftrekbaar' && rows.some((r) => r.month === (c.month ?? 0))).reduce((s, c) => s + c.amount, 0);
+      profit -= p.acquisitionCosts.filter((c) => c.taxTreatment === 'direct_aftrekbaar' && rows.some((r) => r.month === (c.month ?? 0))).reduce((s, c) => s + costOf(c.amount, c, ded), 0);
+      profit -= p.investments.filter((c) => c.taxTreatment === 'direct_aftrekbaar' && rows.some((r) => r.month === (c.month ?? 0))).reduce((s, c) => s + costOf(c.amount, c, ded), 0);
       const monthsWithLoan = rows.filter((r) => r.month >= 1).length;
       profit -= loanCostPerMonth.reduce((s, l) => s + l.perMonth * monthsWithLoan, 0);
       if (y === lastYear) {
         const amortised = loanCostPerMonth.reduce((s, l) => s + l.perMonth * N, 0);
         profit -= Math.max(0, loanCosts - amortised); // restant afsluitkosten bij aflossing
-        profit += salePrice - saleCosts - capitalised; // boekwinst
+        profit += saleNet - saleCosts - capitalised; // boekwinst (verkoop exclusief btw)
       }
       let taxable = profit;
       if (taxable > 0 && carryLoss > 0) {
@@ -402,7 +469,7 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
   checkBagAddress(p, warnings);
   checkEnergyLabel(ctx, p, exitDate, warnings);
 
-  const metrics = computeMetrics(p, months, transferTax, principals, loanCosts, salePrice);
+  const metrics = computeMetrics(p, months, transferTax, principals, loanCosts, salePrice, ded);
 
   // Break-even verkoopprijs (winst na belasting = 0)
   metrics.breakEvenSalePrice = null;
@@ -424,12 +491,16 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
   };
 }
 
-function computeMetrics(p: ProjectInput, months: MonthRow[], transferTax: number, principals: number[], loanCosts: number, salePrice: number): Metrics {
+function computeMetrics(p: ProjectInput, months: MonthRow[], transferTax: number, principals: number[], loanCosts: number, salePrice: number, ded: boolean): Metrics {
   const totalLoans = principals.reduce((a, b) => a + b, 0);
-  const acqCosts = p.acquisitionCosts.reduce((s, c) => s + c.amount, 0);
-  const inv = p.investments.reduce((s, c) => s + c.amount, 0);
+  const items = [...p.acquisitionCosts, ...p.investments];
+  const acqCosts = p.acquisitionCosts.reduce((s, c) => s + costOf(c.amount, c, ded), 0);
+  const inv = p.investments.reduce((s, c) => s + costOf(c.amount, c, ded), 0);
+  const vatTotal = items.reduce((s, c) => s + splitVat(c.amount, c.vatRate, c.exclVat).vat, 0);
+  const vatPrefinanced = ded ? vatTotal : 0;
   const totalInvestment = p.purchasePrice + transferTax + acqCosts + loanCosts + inv;
-  const requiredEquity = totalInvestment - totalLoans;
+  // Voorgeschoten btw moet je wel eerst kunnen betalen.
+  const requiredEquity = totalInvestment + vatPrefinanced - totalLoans;
   const y1 = months.filter((r) => r.month >= 1 && r.month <= 12);
   const grossAnnualRent = (p.rent && p.strategy === 'buy_hold' ? p.rent.monthlyRent : 0) * 12;
   const effRent = y1.reduce((s, r) => s + r.rent - r.vacancy, 0);
@@ -454,6 +525,9 @@ function computeMetrics(p: ProjectInput, months: MonthRow[], transferTax: number
     debtServiceYear1: ds,
     bar: grossAnnualRent > 0 ? grossAnnualRent / p.purchasePrice : null,
     nar: grossAnnualRent > 0 ? (grossAnnualRent * (1 - vac) - opex) / (p.purchasePrice + transferTax + acqCosts) : null,
+    narAllIn: grossAnnualRent > 0 ? (grossAnnualRent * (1 - vac) - opex) / (p.purchasePrice + transferTax + acqCosts + inv) : null,
+    vatPrefinanced,
+    vatNonDeductible: ded ? 0 : vatTotal,
     dscr: ds > 0 && grossAnnualRent > 0 ? noi / ds : null,
     ltv: mv > 0 ? totalLoans / mv : null,
     monthlyCashflowYear1BeforeTax: preTax / nMonthsY1,

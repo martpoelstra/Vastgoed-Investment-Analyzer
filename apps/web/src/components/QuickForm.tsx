@@ -1,5 +1,6 @@
-import { CONDITION_DESCRIPTION, CONDITION_LABEL, DWELLING_LABEL, normalizeInput, type Condition, type DwellingType, type LoanInput, type ProjectInput } from '../lib/core.ts';
-import { CheckField, NumField, Section, SelectField, TextField } from './Fields.tsx';
+import { CONDITION_DESCRIPTION, CONDITION_LABEL, DWELLING_LABEL, normalizeInput, splitVat, vatRegime, type Condition, type DwellingType, type LoanInput, type ProjectInput } from '../lib/core.ts';
+import { CheckField, NumField, Section, SelectField, TextField, VatField } from './Fields.tsx';
+import { euro } from '../lib/format.ts';
 import { AddressLookup } from './AddressLookup.tsx';
 import { Comparables } from './Comparables.tsx';
 
@@ -85,10 +86,15 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
           value={p.acquisitionCosts.find((c) => c.name === 'Aankoopmakelaar')?.pctOfPurchase}
           onChange={(v) => {
             const rest = p.acquisitionCosts.filter((c) => c.name !== 'Aankoopmakelaar');
-            set({ acquisitionCosts: v ? [...rest, { name: 'Aankoopmakelaar', amount: 0, pctOfPurchase: v, taxTreatment: 'activeren', quality: 'geschat' }] : rest });
+            set({ acquisitionCosts: v ? [...rest, { name: 'Aankoopmakelaar', amount: 0, pctOfPurchase: v, taxTreatment: 'activeren', quality: 'geschat', vatRate: 0.21, exclVat: true }] : rest });
           }}
         />
         <NumField label="Verbouwing per m²" kind="eur" optional value={p.investmentPerM2} onChange={(v) => set({ investmentPerM2: v })} />
+        <VatField
+          label="Btw bij verbouwing per m²"
+          value={{ vatRate: p.investmentVat?.rate, exclVat: p.investmentVat?.exclVat }}
+          onChange={(v) => set({ investmentVat: v.vatRate === undefined ? undefined : { rate: v.vatRate, exclVat: !!v.exclVat } })}
+        />
         <NumField label="Onvoorzien" kind="pct" optional value={p.investmentContingencyPct} onChange={(v) => set({ investmentContingencyPct: v })} hint="Vuistregel: 10% van de verbouwing" />
       </Section>
 
@@ -136,6 +142,8 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
         />
       </Section>
 
+      <VatSection p={p} n={n} set={set} />
+
       <Comparables value={p} onChange={onChange} />
 
       <Section title="Eigen marktinschatting" note="Alleen nodig als je (nog) geen vergelijkbare woningen hebt ingevoerd; vergelijkbare woningen gaan voor. Wordt getoond als eigen invoer.">
@@ -143,5 +151,43 @@ export function QuickForm({ value, onChange }: { value: ProjectInput; onChange: 
         {bh ? <NumField label="Huur per m² per maand" kind="eur" optional value={p.market?.rentPerM2PerMonth} onChange={(v) => set({ market: { ...p.market, rentPerM2PerMonth: v } })} /> : null}
       </Section>
     </form>
+  );
+}
+
+/** Btw-situatie: wat de app aanneemt en hoeveel btw er in de kosten zit. */
+function VatSection({ p, n, set }: { p: ProjectInput; n: ProjectInput; set: (patch: Partial<ProjectInput>) => void }) {
+  const regime = vatRegime(p);
+  const items = [...n.acquisitionCosts, ...n.investments];
+  const vat = items.reduce((s, c) => s + splitVat(c.amount, c.vatRate, c.exclVat).vat, 0);
+  const unsplit = items.filter((c) => c.vatRate === undefined && c.amount > 0).map((c) => c.name);
+  const setVat = (patch: NonNullable<ProjectInput['vat']>) => set({ vat: { ...(p.vat ?? {}), ...patch } });
+  return (
+    <Section title="Btw" note="Of je btw terugkrijgt hangt af van wat je met het pand doet, niet van privé of BV.">
+      <p className="vat-reason">{regime.reason}</p>
+      {p.strategy === 'buy_renovate_sell' ? (
+        <>
+          <CheckField
+            label="De verbouwing levert fiscaal nieuwbouw op (verkoop met 21% btw)"
+            hint="Alleen bij een verbouwing die 'in wezen nieuwbouw' is; de Hoge Raad neemt dat zelden aan. Laat het vooraf toetsen."
+            value={p.vat?.newBuildSale}
+            onChange={(v) => setVat({ newBuildSale: v })}
+          />
+          {p.vat?.newBuildSale ? (
+            <CheckField
+              label="Verkoopprijs is inclusief btw (v.o.n.)"
+              value={p.exit.salePriceInclVat !== false}
+              onChange={(v) => set({ exit: { ...p.exit, salePriceInclVat: v } })}
+            />
+          ) : null}
+        </>
+      ) : null}
+      {p.strategy === 'buy_hold' && p.propertyKind === 'niet_woning' ? (
+        <CheckField label="Verhuur met btw (optie belaste verhuur)" hint="Huurder gebruikt het pand voor minstens 90% voor btw-belaste prestaties en niets als woning." value={p.vat?.optedTaxedRent} onChange={(v) => setVat({ optedTaxedRent: v })} />
+      ) : null}
+      <p className="muted small">
+        Btw in aankoop- en verbouwingskosten: <strong>{euro(vat)}</strong>, {regime.deductible ? 'die schiet je voor en krijg je terug' : 'die krijg je niet terug en zit dus in je investering'}.
+        {unsplit.length ? ` Zonder btw-uitsplitsing: ${unsplit.join(', ')}.` : ''}
+      </p>
+    </Section>
   );
 }

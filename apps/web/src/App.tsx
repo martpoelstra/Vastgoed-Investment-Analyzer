@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { assess, library, type ProjectInput } from './lib/core.ts';
 import { QuickForm } from './components/QuickForm.tsx';
+import { Overview } from './components/Overview.tsx';
 import { Advice } from './components/Advice.tsx';
 import { LocalStore, SupabaseStore, defaultProfile, type Profile, type SavedProject, type Store } from './lib/store.ts';
 import { getSupabase, supabaseConfigured } from './lib/supabase.ts';
@@ -248,6 +249,7 @@ function ProjectPage({ project, store, includeProposals, profile, onSaved }: { p
           ) : null}
         </div>
       </div>
+      {assessment && 'ok' in assessment && assessment.ok.result ? <Overview r={assessment.ok.result} /> : null}
     </div>
   );
 }

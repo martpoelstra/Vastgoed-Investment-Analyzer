@@ -131,6 +131,10 @@ export interface CostItem {
   month?: number;
   taxTreatment: TaxTreatment;
   quality?: DataQuality;
+  /** Btw-tarief (0,21 / 0,09 / 0). Ontbreekt het, dan is het bedrag de totale kostprijs zonder uitsplitsing. */
+  vatRate?: number;
+  /** Bedrag is exclusief btw (zoals in een offerte). Standaard inclusief. */
+  exclVat?: boolean;
 }
 
 export interface LoanInput {
@@ -154,6 +158,10 @@ export interface OperatingCost {
   quality?: DataQuality;
   /** Jaarlijkse indexatie, standaard 0. */
   indexation?: number;
+  /** Btw-tarief; ontbreekt het, dan zit er geen (bekende) btw in. */
+  vatRate?: number;
+  /** Bedrag is exclusief btw. Standaard inclusief. */
+  exclVat?: boolean;
 }
 
 export interface ProjectInput {
@@ -190,6 +198,17 @@ export interface ProjectInput {
   investmentPerM2?: number;
   /** Reservering onvoorzien als fractie van de verbouwing (0,10 = 10%). */
   investmentContingencyPct?: number;
+  /** Btw bij de verbouwing per m²: tarief en of het bedrag exclusief btw is. */
+  investmentVat?: { rate: number; exclVat: boolean };
+  /** Btw-situatie van het project. */
+  vat?: {
+    /** Verbouwing levert fiscaal nieuwbouw op ("in wezen nieuwbouw"): verkoop belast met btw. */
+    newBuildSale?: boolean;
+    /** Niet-woning: gekozen voor verhuur met btw. */
+    optedTaxedRent?: boolean;
+    /** Maanden na het kwartaal tot de teruggaaf binnen is (aanname, standaard 2). */
+    refundLagMonths?: number;
+  };
   /** Referenties uit de buurt (optioneel), per m². */
   market?: { salePricePerM2?: number; rentPerM2PerMonth?: number };
   /** Geregistreerd energielabel (A++++ t/m G). */
@@ -234,6 +253,8 @@ export interface ProjectInput {
     salePriceFactor?: number;
     saleCostsPct?: number;
     saleCostsFixed?: number;
+    /** Bij een met btw belaste verkoop: verkoopprijs is inclusief btw (v.o.n.). Standaard ja. */
+    salePriceInclVat?: boolean;
   };
   tax: {
     hasFiscalPartner?: boolean;
@@ -283,6 +304,10 @@ export interface MonthRow {
   loanDrawdown: number;
   tax: number;
   sale: number;
+  /** Btw die je terugkrijgt (alleen als btw aftrekbaar is). */
+  vatRefund: number;
+  /** Btw op de verkoop die je afdraagt (alleen bij belaste verkoop). */
+  vatOnSale: number;
   /** Kasstroom voor de investeerder (eigen vermogen). */
   equityCashflow: number;
 }
@@ -306,8 +331,16 @@ export interface Metrics {
   grossAnnualRent: number;
   noiYear1: number;
   debtServiceYear1: number;
+  /** Bruto aanvangsrendement: jaarhuur / koopsom (kosten koper). */
   bar: number | null;
+  /** Netto aanvangsrendement op aankoop: (huur - leegstand - exploitatiekosten) / (koopsom + overdrachtsbelasting + aankoopkosten). */
   nar: number | null;
+  /** Netto aanvangsrendement op de totale investering, inclusief verbouwing (zonder financieringskosten). */
+  narAllIn: number | null;
+  /** Btw die je voorschiet en terugkrijgt (alleen bij aftrekbare btw). */
+  vatPrefinanced: number;
+  /** Btw in de kosten die je niet terugkrijgt (zit in de investering). */
+  vatNonDeductible: number;
   dscr: number | null;
   ltv: number | null;
   monthlyCashflowYear1BeforeTax: number;
