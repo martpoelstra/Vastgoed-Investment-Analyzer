@@ -1,7 +1,7 @@
 // Kostenoverzicht (zoals een Excel-begroting) en cashflowtabellen, afgeleid uit een AnalysisResult.
 // Alles hier is presentatie: de bedragen komen uit dezelfde rekenregels als analyze().
 import type { AnalysisResult, CostItem, OperatingCost } from './types.ts';
-import { splitVat, vatRegime } from './vat.ts';
+import { revisionAmount, splitVat, vatRegime } from './vat.ts';
 
 export interface CostLine {
   label: string;
@@ -38,6 +38,8 @@ export interface CostOverview {
   exploitation: { grossRent: number; vacancy: number; operatingCosts: number; noi: number } | null;
   returns: Array<{ id: string; label: string; value: number | null; formula: string; numerator: number; denominator: number }>;
   area: number | null;
+  /** Wat je terugbetaalt als het pand vanaf dat jaar vrijgesteld gebruikt wordt (bijv. huurder zonder btw-aftrek). */
+  vatRevisionRisk: Array<{ year: number; repay: number }>;
 }
 
 const line = (label: string, amount: number, c: { vatRate?: number; exclVat?: boolean } | null, ded: boolean, note?: string): CostLine => {
@@ -57,8 +59,10 @@ export function costOverview(r: AnalysisResult): CostOverview {
   const ovbRate = p.purchasePrice > 0 ? m.transferTax / p.purchasePrice : 0;
 
   const acq: CostLine[] = [
-    line('Koopsom', p.purchasePrice, null, ded, 'Levering bestaand pand: geen btw'),
-    line(`Overdrachtsbelasting (${(ovbRate * 100).toLocaleString('nl-NL', { maximumFractionDigits: 2 })}%)`, m.transferTax, null, ded),
+    p.vat?.purchaseTaxed
+      ? line('Koopsom', p.purchasePrice, { vatRate: m.purchaseVat / p.purchasePrice, exclVat: true }, ded, 'Koop met btw (nieuw pand); geen overdrachtsbelasting')
+      : line('Koopsom', p.purchasePrice, null, ded, 'Levering bestaand pand: geen btw'),
+    line(`Overdrachtsbelasting (${(ovbRate * 100).toLocaleString('nl-NL', { maximumFractionDigits: 2 })}%)`, m.transferTax, null, ded, p.vat?.purchaseTaxed ? 'samenloopvrijstelling' : undefined),
     ...p.acquisitionCosts.map((c: CostItem) => line(c.name, c.amount, c, ded, c.quality === 'ontbrekend' ? 'nog invullen' : undefined)),
   ];
   const reno: CostLine[] = p.investments.map((c: CostItem) => line(c.name, c.amount, c, ded, c.month ? `maand ${c.month}` : undefined));
@@ -88,12 +92,14 @@ export function costOverview(r: AnalysisResult): CostOverview {
     const sl: CostLine[] = [];
     if (regime.taxedSale) {
       const vat = last.vatOnSale;
-      const received = p.exit.salePriceInclVat === false ? m.salePrice + vat : m.salePrice;
-      sl.push({ label: 'Verkoopprijs (inclusief btw)', net: received - vat, vat, gross: received, vatRate: vat > 0 ? vat / (received - vat) : null, vatDeductible: false, cost: received - vat, note: 'btw draag je af' });
+      const inclVat = p.exit.salePriceInclVat ?? !p.vat?.saleOptTaxed;
+      const received = inclVat ? m.salePrice : m.salePrice + vat;
+      sl.push({ label: inclVat ? 'Verkoopprijs (inclusief btw)' : 'Verkoopprijs (plus btw)', net: received - vat, vat, gross: received, vatRate: vat > 0 ? vat / (received - vat) : null, vatDeductible: false, cost: received - vat, note: 'btw draag je af' });
     } else {
-      sl.push(line('Verkoopprijs', m.salePrice, null, ded, 'Levering bestaande woning: geen btw'));
+      sl.push(line('Verkoopprijs', m.salePrice, null, ded, p.propertyKind === 'woning' ? 'Levering bestaande woning: geen btw' : 'Levering bestaand pand: geen btw'));
     }
     sl.push(line('Verkoopkosten', -saleCosts, null, ded));
+    if (m.vatRevisionOnSale > 0) sl.push(line('Herziening btw (verkoop zonder btw binnen herzieningsperiode)', -m.vatRevisionOnSale, null, ded, 'indicatief'));
     sections.push({ id: 'verkoop', title: bh ? `Verkoop na ${p.exit.holdingMonths} maanden` : 'Verkoop', lines: sl, total: total(sl) });
   }
 
@@ -120,7 +126,18 @@ export function costOverview(r: AnalysisResult): CostOverview {
     exploitation,
     returns,
     area: p.livingAreaM2 && p.livingAreaM2 > 0 ? p.livingAreaM2 : null,
+    vatRevisionRisk: revisionRisk(r),
   };
+}
+
+function revisionRisk(r: AnalysisResult): Array<{ year: number; repay: number }> {
+  const items = r.vatRevisionItems ?? [];
+  if (!items.length) return [];
+  const first = Math.min(...items.map((i) => i.startYear));
+  const last = Math.max(...items.map((i) => i.startYear + i.periodYears - 1));
+  const out: Array<{ year: number; repay: number }> = [];
+  for (let y = first + 1; y <= last; y++) out.push({ year: y, repay: revisionAmount(items, y, true) });
+  return out;
 }
 
 export interface CashflowRow {
@@ -138,6 +155,7 @@ export interface CashflowRow {
   vatRefund: number;
   sale: number;
   vatOnSale: number;
+  vatRevision: number;
   tax: number;
   cashflow: number;
   cumulative: number;
@@ -145,7 +163,7 @@ export interface CashflowRow {
   equityInvested: number;
 }
 
-const KEYS = ['rent', 'vacancy', 'operatingCosts', 'interest', 'principalRepaid', 'acquisition', 'investments', 'loanDrawdown', 'vatRefund', 'sale', 'vatOnSale', 'tax'] as const;
+const KEYS = ['rent', 'vacancy', 'operatingCosts', 'interest', 'principalRepaid', 'acquisition', 'investments', 'loanDrawdown', 'vatRefund', 'sale', 'vatOnSale', 'vatRevision', 'tax'] as const;
 
 /** Kasstromen per maand of per kalenderjaar. Tekens: inkomsten positief, uitgaven als positieve bedragen in hun eigen kolom. */
 export function cashflowTable(r: AnalysisResult, by: 'month' | 'year'): CashflowRow[] {

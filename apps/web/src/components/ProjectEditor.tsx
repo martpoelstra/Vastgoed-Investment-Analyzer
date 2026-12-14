@@ -73,8 +73,34 @@ export function ProjectEditor({ value, onChange }: { value: ProjectInput; onChan
             ['woning', 'Woning'],
             ['niet_woning', 'Niet-woning (bedrijf, winkel)'],
           ]}
-          onChange={(propertyKind) => set({ propertyKind })}
+          onChange={(propertyKind) => set({ propertyKind, commercialType: propertyKind === 'niet_woning' ? p.commercialType ?? 'overig' : undefined })}
         />
+        {p.propertyKind === 'niet_woning' ? (
+          <>
+            <SelectField
+              label="Soort bedrijfsvastgoed"
+              value={p.commercialType ?? 'overig'}
+              options={[
+                ['kantoor', 'Kantoor'],
+                ['winkel', 'Winkel'],
+                ['horeca', 'Horeca'],
+                ['bedrijfshal', 'Bedrijfshal / logistiek'],
+                ['overig', 'Overig'],
+              ]}
+              onChange={(commercialType) => set({ commercialType })}
+            />
+            <SelectField
+              label="Huurregime"
+              value={p.leaseRegime ?? ''}
+              options={[
+                ['', 'Automatisch (uit soort vastgoed)'],
+                ['290', '290-bedrijfsruimte (winkel, horeca)'],
+                ['230a', '230a-bedrijfsruimte (kantoor, hal)'],
+              ]}
+              onChange={(v) => set({ leaseRegime: (v || undefined) as ProjectInput['leaseRegime'] })}
+            />
+          </>
+        ) : null}
       </Section>
 
       <Section title="Aankoop" note="Overdrachtsbelasting rekent de app zelf uit op basis van de leveringsdatum; neem die niet op als kostenpost.">

@@ -2,9 +2,9 @@ import type { AnalysisResult, MonthRow, ProjectInput, Warning, YearRow, Metrics 
 import { ParameterLibrary, type LookupOptions, type ParameterContext } from './params.ts';
 import { addMonths, irrMonthly, loanSchedule, npvMonthly, bisect, type LoanMonth } from './finance.ts';
 import { box2, box3ForfaitTax, leegwaarderatio, vpb } from './taxes.ts';
-import { refundMonth, splitVat, vatRegime } from './vat.ts';
+import { refundMonth, revisionAmount, splitVat, vatRegime, type RevisionItem } from './vat.ts';
 
-export const ENGINE_VERSION = '0.2.0';
+export const ENGINE_VERSION = '0.3.0';
 
 const eur = (x: number) => 'EUR ' + x.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -99,11 +99,57 @@ export function salePriceOf(input: ProjectInput): number {
 }
 
 function rentAt(p: ProjectInput, m: number, increase = p.rent?.annualIncrease ?? 0): number {
-  if (!p.rent || p.strategy !== 'buy_hold') return 0;
+  return leaseAt(p, m, increase).rent;
+}
+
+/** Maanden tussen levering en een datum (afgerond naar beneden); null zonder datum. */
+export function monthsUntil(from: string, to: string | undefined): number | null {
+  if (!to || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return null;
+  const a = new Date(from + 'T00:00:00Z');
+  const b = new Date(to + 'T00:00:00Z');
+  return (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + (b.getUTCMonth() - a.getUTCMonth()) + (b.getUTCDate() >= a.getUTCDate() ? 0 : -1);
+}
+
+/**
+ * Huur in maand m, met (bij een commercieel huurcontract) huurvrije periode, einde contract, leegstand en herverhuur.
+ * Na het einde van een contract volgt `reletVoidMonths` leegstand; daarna een nieuw contract met `reletMonthlyRent`
+ * (of de geïndexeerde huur) en herverhuurkosten in de eerste maand. Dat herhaalt zich per nieuwe contractperiode.
+ */
+export function leaseAt(p: ProjectInput, m: number, increase = p.rent?.annualIncrease ?? 0): { rent: number; reletCost: number; phase: 'voor_start' | 'huurvrij' | 'verhuurd' | 'leegstand' } {
+  if (!p.rent || p.strategy !== 'buy_hold') return { rent: 0, reletCost: 0, phase: 'voor_start' };
   const start = p.rent.startMonth ?? 1;
-  if (m < start) return 0;
-  const idx = Math.floor((m - start) / 12);
-  return p.rent.monthlyRent * Math.pow(1 + increase, idx);
+  if (m < start) return { rent: 0, reletCost: 0, phase: 'voor_start' };
+  const indexed = (k: number) => p.rent!.monthlyRent * Math.pow(1 + increase, Math.floor((k - start) / 12));
+  const l = p.rent.lease;
+  if (!l) return { rent: indexed(m), reletCost: 0, phase: 'verhuurd' };
+  const free = l.rentFreeMonths ?? 0;
+  const end = monthsUntil(p.deliveryDate, l.contractEnd);
+  if (end === null || m <= end) {
+    if (m < start + free) return { rent: 0, reletCost: 0, phase: 'huurvrij' };
+    return { rent: indexed(m), reletCost: 0, phase: 'verhuurd' };
+  }
+  // Na het contract: cycli van leegstand + nieuw contract.
+  const voidM = Math.max(0, l.reletVoidMonths ?? 0);
+  const term = Math.max(1, l.reletTermMonths ?? 60);
+  let cycleStart = end + 1; // eerste maand na het contract
+  for (;;) {
+    const newStart = cycleStart + voidM;
+    if (m < newStart) return { rent: 0, reletCost: 0, phase: 'leegstand' };
+    const newEnd = newStart + term - 1;
+    if (m <= newEnd) {
+      const base = l.reletMonthlyRent ?? indexed(newStart);
+      const rent = base * Math.pow(1 + increase, Math.floor((m - newStart) / 12));
+      return { rent, reletCost: m === newStart ? (l.reletCostMonths ?? 0) * base : 0, phase: 'verhuurd' };
+    }
+    cycleStart = newEnd + 1;
+  }
+}
+
+/** Huurregime bedrijfsruimte, afgeleid uit het soort vastgoed. */
+export function leaseRegimeOf(p: ProjectInput): '290' | '230a' | null {
+  if (p.propertyKind !== 'niet_woning') return null;
+  if (p.leaseRegime) return p.leaseRegime;
+  return p.commercialType === 'winkel' || p.commercialType === 'horeca' ? '290' : '230a';
 }
 
 /**
@@ -112,6 +158,7 @@ function rentAt(p: ProjectInput, m: number, increase = p.rent?.annualIncrease ??
  */
 export function rentIncreaseCap(ctx: ParameterContext, p: ProjectInput): { cap: number | null; segment: string } {
   if (!p.rent || p.strategy !== 'buy_hold') return { cap: null, segment: 'n.v.t.' };
+  if (p.propertyKind !== 'woning') return { cap: null, segment: 'bedrijfsruimte' };
   const date = addMonths(p.deliveryDate, p.rent.startMonth ?? 1);
   const pts = p.rent.wwsPoints;
   const vrij = () => ctx.num('huur.max_verhoging_vrije_sector', date);
@@ -147,7 +194,7 @@ function yearOf(p: ProjectInput, m: number): number {
 }
 
 function checkLocalRules(ctx: ParameterContext, p: ProjectInput, warnings: Warning[]) {
-  if (p.strategy !== 'buy_hold' || !p.municipalityCode) return;
+  if (p.strategy !== 'buy_hold' || !p.municipalityCode || p.propertyKind !== 'woning') return;
   const rule = ctx.localRule(p.municipalityCode, 'opkoopbescherming') as
     | { applies_if?: { woz_max_eur?: number; inschrijving_na?: string }; duur_jaren?: number; source_url?: string }
     | undefined;
@@ -164,7 +211,7 @@ function checkLocalRules(ctx: ParameterContext, p: ProjectInput, warnings: Warni
 
 /** Huurregulering op basis van WWS-punten (Wet betaalbare huur). Exacte maximale huur per punt volgt later uit de volledige WWS-tabel. */
 export function checkRentRegulation(ctx: ParameterContext, p: ProjectInput, warnings: Warning[]) {
-  if (p.strategy !== 'buy_hold' || !p.rent) return;
+  if (p.strategy !== 'buy_hold' || !p.rent || p.propertyKind !== 'woning') return;
   const start = addMonths(p.deliveryDate, p.rent.startMonth ?? 1);
   const pts = p.rent.wwsPoints;
   const rent = p.rent.monthlyRent;
@@ -205,6 +252,7 @@ export function checkBagAddress(p: ProjectInput, warnings: Warning[]) {
 
 /** Verhuurde woningen met label E, F of G moeten volgens het voorgestelde Bbl-besluit per 1-1-2029 minimaal label D hebben. */
 export function checkEnergyLabel(ctx: ParameterContext, p: ProjectInput, exitDate: string, warnings: Warning[]) {
+  if (p.propertyKind === 'niet_woning') return checkCommercialRules(ctx, p, exitDate, warnings);
   if (p.strategy !== 'buy_hold' || !p.energyLabel) return;
   const label = p.energyLabel.toUpperCase();
   if (!['E', 'F', 'G'].includes(label)) return;
@@ -220,6 +268,43 @@ export function checkEnergyLabel(ctx: ParameterContext, p: ProjectInput, exitDat
   }
 }
 
+const LABEL_ORDER = ['A+++++', 'A++++', 'A+++', 'A++', 'A+', 'A', 'B', 'C', 'D', 'E', 'F', 'G'];
+
+/** Regels voor commercieel vastgoed: huurregime, labelplicht kantoren, energiebesparingsplicht, contracteinde. */
+export function checkCommercialRules(ctx: ParameterContext, p: ProjectInput, exitDate: string, warnings: Warning[]) {
+  const regime = leaseRegimeOf(p);
+  if (p.strategy === 'buy_hold' && regime) {
+    warnings.push({
+      code: 'huurregime', severity: 'info',
+      message: regime === '290'
+        ? 'Huurregime 290-bedrijfsruimte (winkel, horeca): de huurder heeft termijnbescherming van in beginsel 5 + 5 jaar; opzeggen door jou kan alleen op wettelijke gronden. Huuraanpassing alleen volgens het contract of via nadere huurprijsvaststelling (vergelijkbare panden).'
+        : 'Huurregime 230a-bedrijfsruimte (kantoor, hal, opslag): geen termijnbescherming, de looptijd volgt uit het contract en de huurder heeft na opzegging 2 maanden ontruimingsbescherming. Huurverhoging is geen wettelijk recht: het moet in het contract staan.',
+    });
+  }
+  if (p.commercialType === 'kantoor') {
+    const min = String(ctx.get('energielabel.min_kantoor', p.deliveryDate));
+    const label = p.energyLabel?.toUpperCase();
+    if (!label) {
+      warnings.push({ code: 'kantoor_label_onbekend', severity: 'waarschuwing', message: `Kantoren moeten minimaal energielabel ${min} hebben, anders mogen ze niet als kantoor worden gebruikt. Vul het label in (EP-Online).` });
+    } else if (LABEL_ORDER.indexOf(label) > LABEL_ORDER.indexOf(min)) {
+      warnings.push({ code: 'kantoor_label', severity: 'blokkerend', message: `Energielabel ${label}: kantoren moeten sinds 1 januari 2023 minimaal label ${min} hebben. Zonder verbetering mag het pand niet als kantoor worden gebruikt. Neem de verduurzaming op als investering. Uitzondering alleen bij o.a. kantoorvloer onder 50% of minder dan 100 m².` });
+    }
+  }
+  const kwh = ctx.num('energiebesparingsplicht.drempel_kwh', p.deliveryDate);
+  const m3 = ctx.num('energiebesparingsplicht.drempel_m3', p.deliveryDate);
+  warnings.push({ code: 'energiebesparingsplicht', severity: 'info', message: `Energiebesparingsplicht: verbruikt de locatie ${kwh.toLocaleString('nl-NL')} kWh of ${m3.toLocaleString('nl-NL')} m³ gas per jaar of meer, dan moet de eigenaar alle gebouwmaatregelen van de Erkende Maatregelenlijst nemen (terugverdientijd 5 jaar, vanaf 2027 naar verwachting 7 jaar).` });
+  const l = p.rent?.lease;
+  if (p.strategy === 'buy_hold' && p.rent) {
+    const end = monthsUntil(p.deliveryDate, l?.contractEnd);
+    if (end === null) {
+      warnings.push({ code: 'contract_einde_onbekend', severity: 'waarschuwing', message: 'Einddatum van het huurcontract ontbreekt: de app rekent met huur tot de verkoop. Vul de einddatum (of het eerste opzegmoment van de huurder) in voor WALT en herverhuurrisico.' });
+    } else if (end < p.exit.holdingMonths) {
+      const voidM = l?.reletVoidMonths ?? 0;
+      warnings.push({ code: 'herverhuur', severity: voidM === 0 ? 'waarschuwing' : 'info', message: `Het huurcontract loopt af op ${l!.contractEnd}, vóór de verkoop (${exitDate}). De app rekent daarna met ${voidM} maanden leegstand${l?.reletCostMonths ? ` en ${l.reletCostMonths} maanden huur aan herverhuurkosten` : ''}.${voidM === 0 ? ' Nul maanden leegstand is optimistisch: vul een realistische periode in.' : ''}` });
+    }
+  }
+}
+
 /**
  * Volledige analyse van een project. Puur: dezelfde invoer en parameterbibliotheek geven altijd hetzelfde resultaat.
  */
@@ -231,7 +316,9 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
   if (!(N >= 1)) throw new Error('Looptijd moet minstens 1 maand zijn');
 
   // --- Verwerving
-  const ovbRate = transferTaxRate(ctx, p);
+  // Koop met btw (nieuw pand, levering binnen 2 jaar na ingebruikname): samenloopvrijstelling overdrachtsbelasting.
+  const purchaseTaxed = !!p.vat?.purchaseTaxed;
+  const ovbRate = purchaseTaxed ? 0 : transferTaxRate(ctx, p);
   const transferTax = p.purchasePrice * ovbRate;
   const principals = p.loans.map((_, i) => loanPrincipal(p, i));
   const loanCosts = p.loans.reduce((s, l) => s + (l.costs ?? 0), 0);
@@ -262,13 +349,27 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
       warnings.push({ code: 'btw_9_controle', severity: 'info', message: '9% btw geldt bij woningen ouder dan 2 jaar alleen voor schilderen, stukadoren, behangen en de arbeid van isoleren. Isolatiemateriaal, sloop, keuken, badkamer en installaties vallen onder 21%.' });
     }
   }
-  if (regime.taxedSale) {
+  if (regime.taxedRent && p.structure === 'prive') {
+    warnings.push({ code: 'btw_ondernemer_prive', severity: 'waarschuwing', message: 'Bij verhuur met btw ben je ook privé btw-ondernemer: je moet je aanmelden bij de Belastingdienst en aangifte doen.' });
+  }
+  if (regime.taxedSale && !p.vat?.newBuildSale) {
+    warnings.push({ code: 'btw_optie_levering', severity: 'info', message: 'Verkoop met btw via de optie belaste levering: de koper betaalt btw bovenop de prijs en trekt die af; jij hoeft niets te herzien. Voorwaarde: de koper gebruikt het pand voor minstens 90% (soms 70%) btw-belast. De koper betaalt wel overdrachtsbelasting.' });
+  }
+  if (regime.taxedSale && p.vat?.newBuildSale) {
     warnings.push({ code: 'btw_nieuwbouw_toetsen', severity: 'waarschuwing', message: 'Je rekent met een btw-belaste verkoop omdat de verbouwing fiscaal nieuwbouw zou opleveren. De Hoge Raad neemt dat zelden aan; laat het vooraf toetsen door een belastingadviseur. Sinds 2026 kan de aftrek bovendien worden herzien als het gebruik later verandert.' });
     if (p.structure === 'prive') warnings.push({ code: 'btw_ondernemer_prive', severity: 'waarschuwing', message: 'Bij een btw-belaste verkoop ben je ook privé btw-ondernemer: je moet je aanmelden bij de Belastingdienst en aangifte doen.' });
   }
   if (ded) warnings.push({ code: 'btw_voorschieten', severity: 'info', message: `De btw op kosten schiet je voor; de rekenkern gaat ervan uit dat je die ${regime.refundLagMonths} maanden na het kwartaal terugkrijgt.` });
   const costItemsAt = (items: typeof p.acquisitionCosts, m: number) => items.filter((c) => (c.month ?? 0) === m);
+  const purchaseVat = purchaseTaxed ? p.purchasePrice * vatGeneral : 0;
+  if (purchaseTaxed) {
+    warnings.push({ code: 'btw_koop_samenloop', severity: 'waarschuwing', message: `Koop met btw: ${Math.round(vatGeneral * 100)}% btw over de koopsom en geen overdrachtsbelasting (samenloopvrijstelling). Voorwaarden: levering binnen 2 jaar na eerste ingebruikname en het pand is niet langer dan 6 maanden gebruikt (2 jaar als jij geen recht op btw-aftrek hebt). Laat de notaris dit bevestigen.` });
+  }
   const refunds = new Map<number, number>();
+  if (ded && purchaseVat > 0) {
+    const rm = Math.min(N, refundMonth(p.deliveryDate, 0, regime.refundLagMonths));
+    refunds.set(rm, (refunds.get(rm) ?? 0) + purchaseVat);
+  }
   if (ded) {
     for (const c of [...p.acquisitionCosts, ...p.investments]) {
       const v = splitVat(c.amount, c.vatRate, c.exclVat).vat;
@@ -278,19 +379,43 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
     }
   }
 
+  // --- Herziening: aftrek wordt 10 jaar (pand) en 5 jaar (investeringsdiensten vanaf de drempel) gevolgd.
+  const revisionItems: RevisionItem[] = [];
+  if (ded) {
+    const startYear = Number(p.deliveryDate.slice(0, 4));
+    const periodRe = ctx.num('btw.herzieningsperiode_onroerend_jaren', p.deliveryDate);
+    const periodDienst = ctx.num('btw.herzieningsperiode_investeringsdiensten_jaren', p.deliveryDate);
+    const threshold = ctx.num('btw.drempel_investeringsdienst', p.deliveryDate);
+    if (purchaseVat > 0) revisionItems.push({ label: 'Btw op de koopsom', vat: purchaseVat, startYear, periodYears: periodRe });
+    for (const c of p.investments) {
+      const s = splitVat(c.amount, c.vatRate, c.exclVat);
+      if (s.vat > 0 && s.net >= threshold) {
+        revisionItems.push({ label: c.name, vat: s.vat, startYear: Number(addMonths(p.deliveryDate, c.month ?? 0).slice(0, 4)), periodYears: periodDienst });
+      }
+    }
+  }
+  const exitYear = Number(addMonths(p.deliveryDate, N).slice(0, 4));
+  const saleRevision = ded && !regime.taxedSale ? revisionAmount(revisionItems, exitYear, false) : 0;
+  if (saleRevision > 0) {
+    warnings.push({ code: 'btw_herziening_verkoop', severity: 'waarschuwing', message: `Je verkoopt binnen de herzieningsperiode zonder btw: ongeveer € ${Math.round(saleRevision).toLocaleString('nl-NL')} van de teruggevraagde btw moet terug (indicatief). Met de optie belaste levering (koper gebruikt het pand voor minstens 90% btw-belast) voorkom je dat.` });
+  }
+
   // --- Maandkasstromen voor belasting
   const months: MonthRow[] = [];
   const salePrice = salePriceOf(p);
-  const saleVat = regime.taxedSale ? (p.exit.salePriceInclVat === false ? salePrice * vatGeneral : salePrice - salePrice / (1 + vatGeneral)) : 0;
-  const saleReceived = regime.taxedSale && p.exit.salePriceInclVat === false ? salePrice + saleVat : salePrice;
+  // Nieuwbouwverkoop aan particulieren: prijs is meestal inclusief btw (v.o.n.); optie belaste levering: prijs exclusief btw.
+  const saleInclVat = p.exit.salePriceInclVat ?? !p.vat?.saleOptTaxed;
+  const saleVat = regime.taxedSale ? (saleInclVat ? salePrice - salePrice / (1 + vatGeneral) : salePrice * vatGeneral) : 0;
+  const saleReceived = regime.taxedSale && !saleInclVat ? salePrice + saleVat : salePrice;
   const saleNet = saleReceived - saleVat;
   const saleCosts = salePrice * (p.exit.saleCostsPct ?? 0) + (p.exit.saleCostsFixed ?? 0);
   const vacancyRate = p.rent?.vacancyRate ?? 0;
 
   for (let m = 0; m <= N; m++) {
-    const rent = rentAt(p, m, increase);
+    const lease = leaseAt(p, m, increase);
+    const rent = lease.rent;
     const vacancy = rent * vacancyRate;
-    const opex = opexAt(p, m, ded);
+    const opex = opexAt(p, m, ded) + lease.reletCost;
     let interest = 0;
     let principalRepaid = 0;
     let balance = 0;
@@ -303,13 +428,14 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
     }
     // Betaald wordt altijd inclusief btw; aftrekbare btw komt later terug (vatRefund).
     const acqItems = costItemsAt(p.acquisitionCosts, m).reduce((s, c) => s + splitVat(c.amount, c.vatRate, c.exclVat).gross, 0);
-    const acquisition = m === 0 ? p.purchasePrice + transferTax + loanCosts + acqItems : acqItems;
+    const acquisition = m === 0 ? p.purchasePrice + purchaseVat + transferTax + loanCosts + acqItems : acqItems;
     const investments = costItemsAt(p.investments, m).reduce((s, c) => s + splitVat(c.amount, c.vatRate, c.exclVat).gross, 0);
     const loanDrawdown = m === 0 ? principals.reduce((a, b) => a + b, 0) : 0;
     const vatRefund = refunds.get(m) ?? 0;
     const vatOnSale = m === N ? saleVat : 0;
+    const vatRevision = m === N ? saleRevision : 0;
     const sale = m === N ? saleReceived - saleCosts - balance : 0;
-    const equityCashflow = rent - vacancy - opex - interest - principalRepaid - acquisition - investments + loanDrawdown + vatRefund + sale - vatOnSale;
+    const equityCashflow = rent - vacancy - opex - interest - principalRepaid - acquisition - investments + loanDrawdown + vatRefund + sale - vatOnSale - vatRevision;
     months.push({
       month: m,
       date: addMonths(p.deliveryDate, m),
@@ -326,6 +452,7 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
       sale,
       vatRefund,
       vatOnSale,
+      vatRevision,
       equityCashflow,
     });
   }
@@ -359,7 +486,8 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
       const woz = p.wozValue * Math.pow(1 + growth, y - firstYear);
       const rentedAtPeildatum = months[mIdx].rent > 0 || rentAt(p, mIdx + 1, increase) > 0;
       let ratio = 1;
-      if (rentedAtPeildatum && !p.rent?.relatedPartyBelowMarket) {
+      // Leegwaarderatio geldt alleen voor verhuurde woningen; een bedrijfspand telt voor de volle WOZ-waarde.
+      if (rentedAtPeildatum && !p.rent?.relatedPartyBelowMarket && p.propertyKind === 'woning') {
         const annualRent = rentAt(p, mIdx + 1, increase) * 12;
         ratio = leegwaarderatio(table, annualRent, woz);
       }
@@ -394,6 +522,7 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
     // BV: vennootschapsbelasting per jaar met verliesverrekening, verkoopwinst bij exit, optioneel dividend in box 2.
     const capitalised =
       p.purchasePrice +
+      (ded ? 0 : purchaseVat) +
       transferTax +
       p.acquisitionCosts.filter((c) => c.taxTreatment === 'activeren' || c.taxTreatment === 'afschrijven').reduce((s, c) => s + costOf(c.amount, c, ded), 0) +
       p.investments.filter((c) => c.taxTreatment === 'activeren' || c.taxTreatment === 'afschrijven').reduce((s, c) => s + costOf(c.amount, c, ded), 0);
@@ -409,7 +538,7 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
       if (y === lastYear) {
         const amortised = loanCostPerMonth.reduce((s, l) => s + l.perMonth * N, 0);
         profit -= Math.max(0, loanCosts - amortised); // restant afsluitkosten bij aflossing
-        profit += saleNet - saleCosts - capitalised; // boekwinst (verkoop exclusief btw)
+        profit += saleNet - saleCosts - capitalised - saleRevision; // boekwinst (verkoop exclusief btw; herzienings-btw is kosten)
       }
       let taxable = profit;
       if (taxable > 0 && carryLoss > 0) {
@@ -469,7 +598,7 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
   checkBagAddress(p, warnings);
   checkEnergyLabel(ctx, p, exitDate, warnings);
 
-  const metrics = computeMetrics(p, months, transferTax, principals, loanCosts, salePrice, ded);
+  const metrics = computeMetrics(p, months, transferTax, principals, loanCosts, salePrice, ded, purchaseVat, saleRevision);
 
   // Break-even verkoopprijs (winst na belasting = 0)
   metrics.breakEvenSalePrice = null;
@@ -488,17 +617,19 @@ export function analyze(input: ProjectInput, lib: ParameterLibrary, options: Ana
     metrics,
     warnings: [...ctx.warnings, ...(ctx.extrapolationWarning() ? [ctx.extrapolationWarning()!] : []), ...warnings],
     usedParameters: [...ctx.used.values()],
+    vatRevisionItems: revisionItems,
   };
 }
 
-function computeMetrics(p: ProjectInput, months: MonthRow[], transferTax: number, principals: number[], loanCosts: number, salePrice: number, ded: boolean): Metrics {
+function computeMetrics(p: ProjectInput, months: MonthRow[], transferTax: number, principals: number[], loanCosts: number, salePrice: number, ded: boolean, purchaseVat = 0, vatRevisionOnSale = 0): Metrics {
   const totalLoans = principals.reduce((a, b) => a + b, 0);
   const items = [...p.acquisitionCosts, ...p.investments];
   const acqCosts = p.acquisitionCosts.reduce((s, c) => s + costOf(c.amount, c, ded), 0);
   const inv = p.investments.reduce((s, c) => s + costOf(c.amount, c, ded), 0);
-  const vatTotal = items.reduce((s, c) => s + splitVat(c.amount, c.vatRate, c.exclVat).vat, 0);
+  const vatTotal = items.reduce((s, c) => s + splitVat(c.amount, c.vatRate, c.exclVat).vat, 0) + purchaseVat;
   const vatPrefinanced = ded ? vatTotal : 0;
-  const totalInvestment = p.purchasePrice + transferTax + acqCosts + loanCosts + inv;
+  const purchaseCost = p.purchasePrice + (ded ? 0 : purchaseVat);
+  const totalInvestment = purchaseCost + transferTax + acqCosts + loanCosts + inv;
   // Voorgeschoten btw moet je wel eerst kunnen betalen.
   const requiredEquity = totalInvestment + vatPrefinanced - totalLoans;
   const y1 = months.filter((r) => r.month >= 1 && r.month <= 12);
@@ -524,8 +655,11 @@ function computeMetrics(p: ProjectInput, months: MonthRow[], transferTax: number
     noiYear1: noi,
     debtServiceYear1: ds,
     bar: grossAnnualRent > 0 ? grossAnnualRent / p.purchasePrice : null,
-    nar: grossAnnualRent > 0 ? (grossAnnualRent * (1 - vac) - opex) / (p.purchasePrice + transferTax + acqCosts) : null,
-    narAllIn: grossAnnualRent > 0 ? (grossAnnualRent * (1 - vac) - opex) / (p.purchasePrice + transferTax + acqCosts + inv) : null,
+    nar: grossAnnualRent > 0 ? (grossAnnualRent * (1 - vac) - opex) / (purchaseCost + transferTax + acqCosts) : null,
+    narAllIn: grossAnnualRent > 0 ? (grossAnnualRent * (1 - vac) - opex) / (purchaseCost + transferTax + acqCosts + inv) : null,
+    walt: p.strategy === 'buy_hold' && p.rent?.lease?.contractEnd ? Math.max(0, (monthsUntil(p.deliveryDate, p.rent.lease.contractEnd) ?? 0) / 12) : null,
+    purchaseVat,
+    vatRevisionOnSale,
     vatPrefinanced,
     vatNonDeductible: ded ? 0 : vatTotal,
     dscr: ds > 0 && grossAnnualRent > 0 ? noi / ds : null,

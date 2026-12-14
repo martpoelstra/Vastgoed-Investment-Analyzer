@@ -208,3 +208,4 @@ details.more > summary { cursor: pointer; color: var(--accent); padding: 8px 0; 
 .sheet td.neg { color: var(--bad); }
 .sheet.cf td:first-child { white-space: nowrap; }
 @media print { .overview .tabs { display: none; } }
+.overview .revision h3 { font-size: 14px; margin: 14px 0 6px; }
