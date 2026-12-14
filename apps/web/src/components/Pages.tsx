@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { analyze, assess, library, parameterRecords, localRuleSets, type AnalysisResult, type Assessment } from '../lib/core.ts';
 import type { Profile, SavedProject } from '../lib/store.ts';
+import type { NewProjectKind } from '../lib/templates.ts';
 import { euro, pct, ratio } from '../lib/format.ts';
 import { CheckField, NumField, Section, SelectField, TextField } from './Fields.tsx';
 
@@ -34,7 +35,7 @@ function evaluate(projects: SavedProject[], profile: Profile, includeProposals: 
   });
 }
 
-export function Dashboard({ projects, profile, includeProposals, open, create }: { projects: SavedProject[]; profile: Profile; includeProposals: boolean; open: (id: string) => void; create: (kind: 'buy_hold' | 'buy_renovate_sell') => void }) {
+export function Dashboard({ projects, profile, includeProposals, open, create }: { projects: SavedProject[]; profile: Profile; includeProposals: boolean; open: (id: string) => void; create: (kind: NewProjectKind) => void }) {
   const rows = useMemo(() => evaluate(projects, profile, includeProposals), [projects, profile, includeProposals]);
   const rank = { interessant: 0, voorwaardelijk: 1, niet_doen: 2, onvolledig: 3 } as const;
   rows.sort((x, y) => (x.a ? rank[x.a.verdict.level] : 3) - (y.a ? rank[y.a.verdict.level] : 3) || (y.r?.metrics.irr ?? -9) - (x.r?.metrics.irr ?? -9));
@@ -54,6 +55,9 @@ export function Dashboard({ projects, profile, includeProposals, open, create }:
           <button onClick={() => create('buy_hold')}>Nieuw verhuurproject</button>
           <button className="secondary" onClick={() => create('buy_renovate_sell')}>
             Nieuw verbouw-en-verkoopproject
+          </button>
+          <button className="secondary" onClick={() => create('commercial')}>
+            Nieuw commercieel project
           </button>
         </div>
       </div>

@@ -76,6 +76,16 @@ export function Overview({ r }: { r: AnalysisResult }) {
               </tbody>
             </table>
           </div>
+          {o.vatRevisionRisk.length ? (
+            <div className="sheet-wrap revision">
+              <h3>Btw-herziening: wat je terugbetaalt als het pand vanaf een jaar zonder btw wordt gebruikt</h3>
+              <table className="sheet">
+                <thead><tr><th>Vanaf jaar</th>{o.vatRevisionRisk.map((x) => <th key={x.year} className="num">{x.year}</th>)}</tr></thead>
+                <tbody><tr><td>Terug te betalen (totaal)</td>{o.vatRevisionRisk.map((x) => <td key={x.year} className="num">{euro(x.repay)}</td>)}</tr></tbody>
+              </table>
+              <p className="muted small">Bijvoorbeeld als een nieuwe huurder geen recht op btw-aftrek heeft (zorg, onderwijs, financiële dienstverlening) of bij verkoop zonder btw. Pand: 10 jaar; verbouwingen vanaf € 30.000: 5 jaar. Indicatief: de Belastingdienst herziet per boekjaar.</p>
+            </div>
+          ) : null}
           {r.input.strategy === 'buy_hold' ? (
             <p className="muted small">
               BAR en NAR gaan uit van de contracthuur in het eerste jaar. NAR op aankoop is de gangbare maatstaf; NAR op totale investering telt ook de verbouwing mee en is bij een
@@ -136,7 +146,7 @@ function TotalRow({ label, value, area, strong }: { label: string; value: number
 const CF_COLS: Array<[keyof CashflowRow, string, 1 | -1]> = [
   ['rent', 'Huur', 1], ['vacancy', 'Leegstand', -1], ['operatingCosts', 'Exploitatie', -1], ['interest', 'Rente', -1], ['principalRepaid', 'Aflossing', -1],
   ['acquisition', 'Aankoop', -1], ['investments', 'Verbouwing', -1], ['loanDrawdown', 'Lening', 1], ['vatRefund', 'Btw terug', 1],
-  ['sale', 'Verkoop netto', 1], ['vatOnSale', 'Btw verkoop', -1], ['tax', 'Belasting', -1],
+  ['sale', 'Verkoop netto', 1], ['vatOnSale', 'Btw verkoop', -1], ['vatRevision', 'Btw herziening', -1], ['tax', 'Belasting', -1],
 ];
 
 function CashflowTableView({ rows }: { rows: CashflowRow[] }) {

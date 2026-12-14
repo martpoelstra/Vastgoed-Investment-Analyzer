@@ -37,6 +37,10 @@ export interface Thresholds {
   ltv: { good: number; warn: number };
   irrBelowTarget: number;
   contingency: { good: number; warn: number };
+  /** Resterende looptijd huurcontract (jaren), commercieel vastgoed. */
+  walt: { good: number; warn: number };
+  /** Afwijkende vuistregels voor commercieel vastgoed (bankeisen zijn strenger). */
+  commercial?: Partial<Omit<Thresholds, 'commercial'>>;
 }
 
 /** Vuistregels; zie docs voor toelichting. Aanpasbaar per gebruiker. */
@@ -54,6 +58,9 @@ export const DEFAULT_THRESHOLDS: Thresholds = {
   ltv: { good: 0.7, warn: 0.8 },
   irrBelowTarget: 0.03,
   contingency: { good: 0.1, warn: 0.05 },
+  walt: { good: 5, warn: 2 },
+  // Banken financieren commercieel vastgoed doorgaans tot 55-60% van de waarde en eisen een DSCR van 1,2-1,3.
+  commercial: { ltv: { good: 0.6, warn: 0.7 }, dscr: { good: 1.3, warn: 1.2 } },
 };
 
 export interface AssessmentProfile {
@@ -113,7 +120,7 @@ export function missingRequired(input: ProjectInput): string[] {
   const out: string[] = [];
   if (!(p.purchasePrice > 0)) out.push('koopsom (of koopsom per m² met oppervlakte)');
   if (!(p.wozValue > 0)) out.push('WOZ-waarde (WOZ-waardeloket)');
-  if (p.strategy === 'buy_hold' && !(p.rent && p.rent.monthlyRent > 0)) out.push('huur per maand');
+  if (p.strategy === 'buy_hold' && !(p.rent && p.rent.monthlyRent > 0)) out.push(p.propertyKind === 'niet_woning' ? 'huur (per jaar of per maand)' : 'huur per maand');
   if (p.strategy === 'buy_renovate_sell' && !(p.exit.salePrice && p.exit.salePrice > 0)) out.push('verkoopprijs (of verkoopprijs per m² met oppervlakte)');
   return out;
 }
@@ -133,8 +140,10 @@ export function withoutRenovation(input: ProjectInput): { input: ProjectInput | 
 }
 
 /** Volledige investeringstoets met eindoordeel en biedadvies. */
-export function assess(input: ProjectInput, lib: ParameterLibrary, profile: AssessmentProfile = {}, t: Thresholds = DEFAULT_THRESHOLDS, options: AnalyzeOptions = {}): Assessment {
+export function assess(input: ProjectInput, lib: ParameterLibrary, profile: AssessmentProfile = {}, thresholds: Thresholds = DEFAULT_THRESHOLDS, options: AnalyzeOptions = {}): Assessment {
   const p = normalizeInput(input);
+  const commercial = p.propertyKind === 'niet_woning';
+  const t: Thresholds = commercial ? { ...thresholds, walt: thresholds.walt ?? DEFAULT_THRESHOLDS.walt, ...(thresholds.commercial ?? DEFAULT_THRESHOLDS.commercial) } : { ...thresholds, walt: thresholds.walt ?? DEFAULT_THRESHOLDS.walt };
   const valuation = valueProject(p, options.asOf ?? new Date().toISOString().slice(0, 10));
   const missing = missingRequired(input);
   if (missing.length) {
@@ -171,7 +180,9 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
     });
   } else {
     add({ id: 'prijs_markt', label: 'Aankoopprijs t.o.v. markt', critical: false, status: 'onbekend', value: 'geen referentie',
-      explanation: area
+      explanation: commercial
+        ? 'Commercieel vastgoed wordt gewaardeerd op huur en marktrendement; die waardering volgt in een volgende stap. Vul zo lang je eigen marktprijs per m² in.'
+        : area
         ? `Voeg vergelijkbare woningen toe in dezelfde staat als deze woning (minimaal ${valuation.criteria.minCount}). ${buyVal.notes.join(' ')}`.trim()
         : 'Vul de woonoppervlakte in en voeg vergelijkbare woningen toe.' });
   }
@@ -190,7 +201,7 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
         : `Je rekent met meer dan de duurste vergelijkbare woningen (${eur(v.optimistisch)}). Die verkoopprijs is niet onderbouwd.`)
         + ` Basis: ${describeBasis(sellVal)}.${bh ? ' Bij kopen en verhuren vergelijkt de app met woningen in de huidige staat.' : ''}`,
     });
-  } else if (!bh) {
+  } else if (!bh && !commercial) {
     add({ id: 'verkoop_onderbouwd', label: 'Verkoopprijs t.o.v. vergelijkbare woningen', critical: false, status: 'onbekend', value: 'niet onderbouwd',
       explanation: `Voeg vergelijkbare woningen toe in de staat waarin je verkoopt (na de verbouwing). ${sellVal.notes.join(' ')}`.trim() });
   }
@@ -229,7 +240,27 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
   }
 
   if (bh) {
-    // 5. Huur t.o.v. markt en WWS
+    // 5. Huur t.o.v. markt (woning: ook WWS)
+    if (commercial) {
+      if (area && p.market?.rentPerM2PerMonth && m.perM2?.rentPerMonth) {
+        const ratio = m.perM2.rentPerMonth / p.market.rentPerM2PerMonth;
+        add({ id: 'huur', label: 'Huur t.o.v. markt', critical: false, status: ratio > t.rentVsMarketMax ? 'let_op' : 'goed',
+          value: `${num(m.perM2.rentPerMonth * 12)} €/m² per jaar = ${pct(ratio)} van markt`,
+          explanation: ratio > t.rentVsMarketMax ? 'De huur ligt ruim boven de markthuur. Bij herverhuur of huurprijsherziening kan die dalen; reken ook met de markthuur.' : 'De huur past bij de markthuur.' });
+      } else {
+        add({ id: 'huur', label: 'Huur t.o.v. markt', critical: false, status: 'onbekend', value: area && m.perM2?.rentPerMonth ? `${num(m.perM2.rentPerMonth * 12)} €/m² per jaar` : 'geen referentie',
+          explanation: 'Vul een markthuur per m² in (vergelijkbare panden, makelaar) om te zien of de huur houdbaar is bij herverhuur.' });
+      }
+      // 5b. WALT
+      if (m.walt === null) {
+        add({ id: 'walt', label: 'Looptijd huurcontract (WALT)', critical: false, status: 'onbekend', value: 'onbekend', explanation: 'Vul de einddatum van het huurcontract in (of het eerste moment waarop de huurder kan opzeggen).' });
+      } else {
+        add({ id: 'walt', label: 'Looptijd huurcontract (WALT)', critical: false, status: band(m.walt, t.walt.good, t.walt.warn), value: `${num(m.walt)} jaar`,
+          explanation: m.walt >= t.walt.good ? 'Lang lopend contract: de huur is voor jaren zeker en banken financieren makkelijker.'
+            : m.walt >= t.walt.warn ? 'Het contract loopt binnen een paar jaar af. Reken met leegstand en herverhuurkosten en check de opzegmogelijkheden.'
+            : 'Het contract loopt binnenkort af: de waarde hangt af van herverhuur. Banken zijn hier terughoudend.' });
+      }
+    } else {
     const overMax = r.warnings.find((w) => w.code === 'huur_boven_maximum');
     const wwsUnknown = r.warnings.some((w) => w.code === 'wws_onbekend');
     if (overMax) {
@@ -245,6 +276,8 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
     } else {
       add({ id: 'huur', label: 'Huur t.o.v. markt en WWS', critical: false, status: wwsUnknown ? 'onbekend' : 'let_op', value: area && m.perM2?.rentPerMonth ? `${num(m.perM2.rentPerMonth)} €/m² per maand` : 'geen referentie',
         explanation: wwsUnknown ? 'Vul de WWS-punten in (Huurprijscheck) en een referentiehuur per m² uit de buurt.' : 'Huur valt binnen de wettelijke grens. Vul een referentiehuur per m² in om te zien of hij realistisch is.' });
+    }
+
     }
 
     // 6. BAR
@@ -307,7 +340,7 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
 
   // 15. Regels
   const block = r.warnings.find((w) => w.severity === 'blokkerend' && w.code !== 'huur_boven_maximum');
-  const ruleWarn = r.warnings.filter((w) => ['energielabel_2029', 'wws_onbekend', 'bag_gebruiksdoel', 'bag_status'].includes(w.code) && w.severity === 'waarschuwing');
+  const ruleWarn = r.warnings.filter((w) => ['energielabel_2029', 'wws_onbekend', 'bag_gebruiksdoel', 'bag_status', 'kantoor_label_onbekend', 'btw_herziening_verkoop', 'herverhuur'].includes(w.code) && w.severity === 'waarschuwing');
   add({ id: 'regels', label: 'Regels en vergunningen', critical: true, status: block ? 'slecht' : ruleWarn.length ? 'let_op' : 'goed',
     value: block ? 'blokkade' : ruleWarn.length ? `${ruleWarn.length} aandachtspunt${ruleWarn.length > 1 ? 'en' : ''}` : 'geen blokkade',
     explanation: block ? block.message : ruleWarn.length ? ruleWarn.map((w) => w.message).join(' ') : 'Geen blokkerende regels gevonden in de regels die de app kent. Controleer het omgevingsplan.' });
@@ -322,10 +355,12 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
   if (!area) gaps.push('woonoppervlakte');
   if (p.buildYear === undefined) gaps.push('bouwjaar');
   if (!p.energyLabel) gaps.push('energielabel');
-  if (bh && p.rent?.wwsPoints === undefined) gaps.push('WWS-punten');
+  if (bh && !commercial && p.rent?.wwsPoints === undefined) gaps.push('WWS-punten');
+  if (bh && commercial && !p.rent?.lease?.contractEnd) gaps.push('einddatum huurcontract');
+  if (bh && commercial && !p.market?.rentPerM2PerMonth) gaps.push('markthuur per m²');
   for (const c of p.operatingCosts) if (!(c.annualAmount > 0)) gaps.push(`${c.name.toLowerCase()} (nu € 0)`);
-  if (!marketPerM2) gaps.push('vergelijkbare woningen (aankoop)');
-  if (!bh && !valuation.verkoop.value) gaps.push('vergelijkbare woningen (verkoop na verbouwing)');
+  if (!marketPerM2) gaps.push(commercial ? 'marktprijs per m²' : 'vergelijkbare woningen (aankoop)');
+  if (!bh && !commercial && !valuation.verkoop.value) gaps.push('vergelijkbare woningen (verkoop na verbouwing)');
   add({ id: 'gegevens', label: 'Volledigheid van gegevens', critical: false, status: gaps.length === 0 ? 'goed' : gaps.length <= 2 ? 'let_op' : 'onbekend',
     value: gaps.length ? `${gaps.length} ontbreekt` : 'compleet',
     explanation: gaps.length ? 'Deze gegevens ontbreken of staan op nul; de uitkomst is daardoor minder betrouwbaar.' : 'Alle gegevens die de toets gebruikt zijn ingevuld.', items: gaps.length ? gaps : undefined });
@@ -338,7 +373,14 @@ export function assess(input: ProjectInput, lib: ParameterLibrary, profile: Asse
   items.push('Erfpacht en erfdienstbaarheden (kadastraal bericht)');
   if (p.municipalityCode === 'GM0014') items.push('Aardbevingsgebied Groningen: schadehistorie en versterkingsopgave');
   if (p.municipalityCode) items.push('Omgevingsplan: toegestaan gebruik, splitsen, uitbreiden');
-  if (bh) items.push('Huurprijscheck: WWS-punten en maximale huur');
+  if (bh && !commercial) items.push('Huurprijscheck: WWS-punten en maximale huur');
+  if (commercial) {
+    items.push('Omgevingsplan: is het huidige en beoogde gebruik (kantoor, winkel, horeca, bedrijf) toegestaan?');
+    if (bh) items.push('Huurcontract(en): looptijd, opzegmogelijkheden, indexatie, servicekosten, bankgarantie, btw-optie');
+    if (bh) items.push('Huurder: kredietwaardigheid en betalingshistorie');
+    if (p.commercialType === 'kantoor') items.push('Energielabel (EP-Online): kantoren minimaal label C');
+    items.push('Installaties en energieverbruik (energiebesparingsplicht vanaf 50.000 kWh of 25.000 m³ gas)');
+  }
   add({ id: 'onderzoek', label: 'Onderzoek vóór bod', critical: false, status: 'info', value: `${items.length} punten`, explanation: 'Laat dit uitzoeken voordat je een bod doet, of neem een voorbehoud op in de koopovereenkomst.', items });
 
   // --- Biedadvies: je eigen eisen (rendement, cashflow, eigen vermogen) bepalen het bod; de bankeis staat apart.

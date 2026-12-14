@@ -5,7 +5,7 @@ import { Overview } from './components/Overview.tsx';
 import { Advice } from './components/Advice.tsx';
 import { LocalStore, SupabaseStore, defaultProfile, type Profile, type SavedProject, type Store } from './lib/store.ts';
 import { getSupabase, supabaseConfigured } from './lib/supabase.ts';
-import { newProject } from './lib/templates.ts';
+import { newProject, type NewProjectKind } from './lib/templates.ts';
 import { ProjectEditor } from './components/ProjectEditor.tsx';
 import { Results } from './components/Results.tsx';
 import { Compare, Dashboard, ParametersPage, ProfilePage } from './components/Pages.tsx';
@@ -68,7 +68,7 @@ export function App() {
     reload();
   }, [reload]);
 
-  async function create(kind: 'buy_hold' | 'buy_renovate_sell') {
+  async function create(kind: NewProjectKind) {
     const input = newProject(kind);
     input.tax = { ...input.tax, hasFiscalPartner: profile.hasFiscalPartner, box3OtherSavings: profile.box3OtherSavings };
     if (profile.preferredRegions.toLowerCase().includes('groningen')) input.municipalityCode = 'GM0014';

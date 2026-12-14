@@ -110,8 +110,8 @@ function costSheet(r: AnalysisResult): Sheet {
   return { name: 'Kostenoverzicht', rows, cols: [44, 13, 10, 12, 13, 10, 15, 11, 12, 48], freeze: { row: 7, col: 1 } };
 }
 
-const CF_HEAD = ['Periode', 'Huur', 'Leegstand', 'Exploitatiekosten', 'Rente', 'Aflossing', 'Aankoop', 'Verbouwing', 'Lening ontvangen', 'Btw terug', 'Verkoop (na aflossing en kosten)', 'Btw op verkoop', 'Belasting', 'Cashflow', 'Cumulatief', 'Eigen geld erin'];
-const CF_KEYS: Array<keyof CashflowRow> = ['rent', 'vacancy', 'operatingCosts', 'interest', 'principalRepaid', 'acquisition', 'investments', 'loanDrawdown', 'vatRefund', 'sale', 'vatOnSale', 'tax'];
+const CF_HEAD = ['Periode', 'Huur', 'Leegstand', 'Exploitatiekosten', 'Rente', 'Aflossing', 'Aankoop', 'Verbouwing', 'Lening ontvangen', 'Btw terug', 'Verkoop (na aflossing en kosten)', 'Btw op verkoop', 'Btw herziening', 'Belasting', 'Cashflow', 'Cumulatief', 'Eigen geld erin'];
+const CF_KEYS: Array<keyof CashflowRow> = ['rent', 'vacancy', 'operatingCosts', 'interest', 'principalRepaid', 'acquisition', 'investments', 'loanDrawdown', 'vatRefund', 'sale', 'vatOnSale', 'vatRevision', 'tax'];
 
 function cashflowSheet(name: string, data: CashflowRow[]): Sheet {
   const rows: Array<Array<Cell | null>> = [CF_HEAD.map((h) => T(h, 'header'))];
@@ -120,15 +120,15 @@ function cashflowSheet(name: string, data: CashflowRow[]): Sheet {
     rows.push([
       T(d.label),
       ...CF_KEYS.map((k) => N(d[k] as number)),
-      F(`B${n}-C${n}-D${n}-E${n}-F${n}-G${n}-H${n}+I${n}+J${n}+K${n}-L${n}-M${n}`),
-      F(i === 0 ? `N${n}` : `O${n - 1}+N${n}`),
-      F(`MAX(0,-O${n})`),
+      F(`B${n}-C${n}-D${n}-E${n}-F${n}-G${n}-H${n}+I${n}+J${n}+K${n}-L${n}-M${n}-N${n}`),
+      F(i === 0 ? `O${n}` : `P${n - 1}+O${n}`),
+      F(`MAX(0,-P${n})`),
     ]);
   });
   const last = data.length + 1;
-  rows.push([T('Totaal', 'bold'), ...Array.from({ length: 13 }, (_, i) => F(`SUM(${ref(i + 1, 2)}:${ref(i + 1, last)})`, 'eurBold')), null, F(`MAX(P2:P${last})`, 'eurBold')]);
-  rows.push([T('Uitgaven staan als positieve bedragen in hun eigen kolom; Cashflow = huur - leegstand - kosten - rente - aflossing - aankoop - verbouwing + lening + btw terug + verkoop - btw op verkoop - belasting.', 'note')]);
-  return { name, rows, cols: [18, ...Array(15).fill(13)], freeze: { row: 2, col: 1 } };
+  rows.push([T('Totaal', 'bold'), ...Array.from({ length: 14 }, (_, i) => F(`SUM(${ref(i + 1, 2)}:${ref(i + 1, last)})`, 'eurBold')), null, F(`MAX(Q2:Q${last})`, 'eurBold')]);
+  rows.push([T('Uitgaven staan als positieve bedragen in hun eigen kolom; Cashflow = huur - leegstand - kosten - rente - aflossing - aankoop - verbouwing + lening + btw terug + verkoop - btw op verkoop - btw herziening - belasting.', 'note')]);
+  return { name, rows, cols: [18, ...Array(16).fill(13)], freeze: { row: 2, col: 1 } };
 }
 
 function keySheet(r: AnalysisResult, months: number): Sheet {
@@ -145,10 +145,13 @@ function keySheet(r: AnalysisResult, months: number): Sheet {
   add('Benodigd eigen vermogen', N(m.requiredEquity), m.vatPrefinanced > 0 ? 'inclusief voorgeschoten btw' : '');
   add('Btw voorgeschoten', N(m.vatPrefinanced));
   add('Btw in kosten (niet terug)', N(m.vatNonDeductible));
+  if (r.input.propertyKind === 'niet_woning') add('Soort vastgoed', T(r.input.commercialType ?? 'bedrijfsvastgoed'));
+  if (m.walt !== null) add('WALT (jaren)', { v: Math.round(m.walt * 10) / 10, s: 'num' }, 'resterende looptijd huurcontract bij aankoop');
+  if (m.vatRevisionOnSale > 0) add('Btw-herziening bij verkoop', N(m.vatRevisionOnSale), 'indicatief');
   add('Verkoopprijs', N(m.salePrice));
   add('Totale belasting', N(m.totalTax));
-  add('Winst na belasting', F(`'Cashflow per maand'!N${months + 2}`, 'eurBold'), 'som van de maandcashflows');
-  add('IRR per jaar', F(`(1+IRR('Cashflow per maand'!N2:N${months + 1},0.01))^12-1`, 'pctBold'), `app: ${m.irr === null ? '–' : (m.irr * 100).toFixed(2) + '%'}`);
+  add('Winst na belasting', F(`'Cashflow per maand'!O${months + 2}`, 'eurBold'), 'som van de maandcashflows');
+  add('IRR per jaar', F(`(1+IRR('Cashflow per maand'!O2:O${months + 1},0.01))^12-1`, 'pctBold'), `app: ${m.irr === null ? '–' : (m.irr * 100).toFixed(2) + '%'}`);
   if (m.bar !== null) add('BAR', { v: m.bar, s: 'pct' });
   if (m.nar !== null) add('NAR op aankoop', { v: m.nar, s: 'pct' });
   if (m.narAllIn !== null) add('NAR op totale investering', { v: m.narAllIn, s: 'pct' });

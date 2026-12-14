@@ -4,6 +4,10 @@
 export type Strategy = 'buy_hold' | 'buy_renovate_sell';
 export type Structure = 'prive' | 'bv';
 export type PropertyKind = 'woning' | 'niet_woning';
+/** Soort commercieel vastgoed; bepaalt het huurregime en een aantal wettelijke eisen. */
+export type CommercialType = 'kantoor' | 'winkel' | 'horeca' | 'bedrijfshal' | 'overig';
+/** Huurregime bedrijfsruimte: 290 (winkel, horeca, ambacht met publiek) of 230a (kantoor, hal, opslag). */
+export type LeaseRegime = '290' | '230a';
 export type TaxTreatment = 'direct_aftrekbaar' | 'activeren' | 'afschrijven' | 'niet_aftrekbaar';
 export type Repayment = 'annuitair' | 'lineair' | 'aflossingsvrij';
 export type DataQuality = 'geverifieerd' | 'afgeleid' | 'geschat' | 'ontbrekend';
@@ -169,6 +173,10 @@ export interface ProjectInput {
   strategy: Strategy;
   structure: Structure;
   propertyKind: PropertyKind;
+  /** Bij een niet-woning: soort commercieel vastgoed. */
+  commercialType?: CommercialType;
+  /** Huurregime; standaard afgeleid uit het soort vastgoed. */
+  leaseRegime?: LeaseRegime;
   /** ISO-datum van notariele levering. */
   deliveryDate: string;
   purchasePrice: number;
@@ -206,6 +214,12 @@ export interface ProjectInput {
     newBuildSale?: boolean;
     /** Niet-woning: gekozen voor verhuur met btw. */
     optedTaxedRent?: boolean;
+    /** Huurder valt onder de verlaagde 70%-norm (bijv. makelaar, reisbureau, arbodienst). */
+    reducedNorm70?: boolean;
+    /** Pand gekocht met btw (levering binnen 2 jaar na eerste ingebruikname): koopsom is exclusief btw, geen overdrachtsbelasting (samenloopvrijstelling). */
+    purchaseTaxed?: boolean;
+    /** Verkoop met btw via de optie belaste levering (koper gebruikt het pand voor minstens 90% btw-belast). Voorkomt herziening. */
+    saleOptTaxed?: boolean;
     /** Maanden na het kwartaal tot de teruggaaf binnen is (aanname, standaard 2). */
     refundLagMonths?: number;
   };
@@ -237,6 +251,21 @@ export interface ProjectInput {
     wwsPoints?: number;
     /** Verhuur aan gelieerde partij tegen niet-marktconforme huur (geen leegwaarderatio). */
     relatedPartyBelowMarket?: boolean;
+    /** Commercieel huurcontract: looptijd, huurvrije periode en herverhuur. */
+    lease?: {
+      /** Einddatum van het contract of het eerste moment waarop de huurder kan opzeggen (ISO). */
+      contractEnd?: string;
+      /** Huurvrije maanden aan het begin van het contract. */
+      rentFreeMonths?: number;
+      /** Maanden leegstand na het einde van het contract voordat een nieuwe huurder betaalt. */
+      reletVoidMonths?: number;
+      /** Herverhuurkosten (makelaar, incentives) in maanden van de nieuwe huur. */
+      reletCostMonths?: number;
+      /** Huur per maand na herverhuur; standaard de geïndexeerde huur. */
+      reletMonthlyRent?: number;
+      /** Looptijd van een nieuw contract in maanden; standaard 60. */
+      reletTermMonths?: number;
+    };
   };
   operatingCosts: OperatingCost[];
   exit: {
@@ -308,6 +337,8 @@ export interface MonthRow {
   vatRefund: number;
   /** Btw op de verkoop die je afdraagt (alleen bij belaste verkoop). */
   vatOnSale: number;
+  /** Herziening: btw die je terugbetaalt omdat het pand binnen de herzieningsperiode zonder btw wordt verkocht. */
+  vatRevision: number;
   /** Kasstroom voor de investeerder (eigen vermogen). */
   equityCashflow: number;
 }
@@ -329,6 +360,12 @@ export interface Metrics {
   requiredEquity: number;
   requiredEquityInclBuffer: number;
   grossAnnualRent: number;
+  /** Resterende looptijd huurcontract bij aankoop in jaren (WALT bij één huurder); null als onbekend. */
+  walt: number | null;
+  /** Btw op de koopsom (alleen bij koop met btw). */
+  purchaseVat: number;
+  /** Btw die bij verkoop zonder btw binnen de herzieningsperiode terugbetaald moet worden. */
+  vatRevisionOnSale: number;
   noiYear1: number;
   debtServiceYear1: number;
   /** Bruto aanvangsrendement: jaarhuur / koopsom (kosten koper). */
@@ -373,4 +410,6 @@ export interface AnalysisResult {
   metrics: Metrics;
   warnings: Warning[];
   usedParameters: UsedParameter[];
+  /** Btw-aftrek die gevolgd wordt (herziening): per post het bedrag, startjaar en de periode. */
+  vatRevisionItems: Array<{ label: string; vat: number; startYear: number; periodYears: number }>;
 }

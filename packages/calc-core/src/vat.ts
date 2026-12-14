@@ -45,14 +45,15 @@ export function vatRegime(p: ProjectInput): VatRegime {
     };
   }
   if (p.propertyKind === 'niet_woning' && v.optedTaxedRent) {
+    const norm = v.reducedNorm70 ? '70%' : '90%';
     return {
-      deductible: true, taxedSale: false, taxedRent: true, refundLagMonths,
-      reason: 'Verhuur met btw (optie belaste verhuur): de btw op kosten mag je terugvragen. Voorwaarde: de huurder gebruikt het pand voor minstens 90% voor btw-belaste prestaties en niets ervan als woning.',
+      deductible: true, taxedSale: !!v.saleOptTaxed, taxedRent: true, refundLagMonths,
+      reason: `Verhuur met btw (optie belaste verhuur): de btw op ${v.purchaseTaxed ? 'de koopsom, ' : ''}kosten en verbouwing mag je terugvragen. Voorwaarden: de huurder gebruikt het pand voor minstens ${norm} voor btw-belaste prestaties, niets ervan als woning, en jullie kiezen er samen voor. Gebruikt een volgende huurder het pand vrijgesteld, dan betaal je een deel terug (herziening: 10 jaar voor het pand, 5 jaar voor verbouwingen vanaf € 30.000).`,
     };
   }
   if (p.strategy === 'buy_hold') {
     return {
-      deductible: false, taxedSale: false, taxedRent: false, refundLagMonths,
+      deductible: false, taxedSale: false, taxedRent: false, refundLagMonths: refundLagMonths,
       reason: p.propertyKind === 'woning'
         ? 'Verhuur van een woning is vrijgesteld van btw. De btw op aankoopkosten, verbouwing en onderhoud krijg je niet terug, ook niet in een BV: het is gewoon kosten.'
         : 'Verhuur zonder btw (vrijgesteld). De btw op kosten krijg je niet terug. Bij verhuur aan een btw-plichtige huurder kun je kiezen voor verhuur met btw.',
@@ -70,4 +71,27 @@ export function refundMonth(deliveryDate: string, m: number, lag: number): numbe
   const cal = (startMonth + m) % 12;
   const toQuarterEnd = 2 - (cal % 3);
   return m + toQuarterEnd + lag;
+}
+
+/** Herzieningsperiode in jaren (jaar van ingebruikname meegeteld): 10 voor het pand, 5 voor investeringsdiensten vanaf de drempel. */
+export interface RevisionItem {
+  label: string;
+  vat: number;
+  /** Kalenderjaar van ingebruikname. */
+  startYear: number;
+  periodYears: number;
+}
+
+/**
+ * Wat je terugbetaalt als het gebruik vanaf kalenderjaar `fromYear` vrijgesteld wordt (bijv. huurder zonder btw-aftrek),
+ * of wat bij een vrijgestelde verkoop in `fromYear` ineens herzien wordt: per resterend jaar 1/periode van de btw.
+ * Indicatief: de echte berekening gebeurt per boekjaar en kent een 10%-drempel.
+ */
+export function revisionAmount(items: RevisionItem[], fromYear: number, includeFromYear: boolean): number {
+  return items.reduce((s, it) => {
+    const lastYear = it.startYear + it.periodYears - 1;
+    const first = includeFromYear ? fromYear : fromYear + 1;
+    const years = Math.max(0, lastYear - Math.max(first, it.startYear) + 1);
+    return s + (it.vat * years) / it.periodYears;
+  }, 0);
 }
